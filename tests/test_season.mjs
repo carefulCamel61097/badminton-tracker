@@ -5377,8 +5377,15 @@ check('each with at least one career', finFile.seasons >= 8, String(finFile.seas
 const finCards = () => b.ev('window.BST.finals.cards()');
 let finC = await finCards();
 eq('eight cards', finC.length, 8);
-check('ranked one to eight', finC.every((c, i) => c.rank === i + 1),
+/* ⚠️⚠️ **Not one to eight any more, and that is the fix.** The reader, 30 Nov
+   2026: *"when I look at mixedouble, the list of 8 is incorrect. I can see that
+   there are 4 Chinese teams in there."* Clause 7.9 allows two per member
+   association and guarantees a reigning world champion a place, so the field is
+   the race *filtered*: men’s singles runs 1-7 and then #16. */
+check('eight cards, ranked in race order with gaps where the rule bit',
+  finC.every((c, i, all) => c.rank >= 1 && (i === 0 || c.rank > all[i - 1].rank)),
   finC.map(c => c.rank).join(','));
+eq('and the leader of the race is the first of them', finC[0].rank, 1);
 check('every card names somebody', finC.every(c => c.who.length > 2));
 check('every card carries a face', finC.every(c => c.faces >= 1));
 check('and a record line', finC.every(c => /played/.test(c.records[0])));
@@ -5423,7 +5430,12 @@ await b.ev(`window.BST.finals.chip('Mode', 'record')`);
 await b.wait(250);
 const finTable = await b.ev('window.BST.finals.table()');
 eq('a row per competitor', finTable.rows.length, 8);
-eq('twelve columns', finTable.head.length, 12);
+eq('thirteen columns', finTable.head.length, 13);
+/* The reader: *"I think it's also interesting to add a column with the total
+   wins and losses. So including team."* */
+check('the total is a column of its own',
+  finTable.head.includes('Total') && finTable.head.includes('Team'),
+  finTable.head.join(','));
 check('both halves of the share are columns of their own',
   finTable.head.includes('Won') && finTable.head.includes('Matches')
   && finTable.head.includes('Win rate'), finTable.head.join(','));
@@ -5528,9 +5540,12 @@ check('titles sort downwards too',
 const finTied = finT.rows.filter((r, i, all) =>
   i > 0 && Number(all[i - 1][3]) === Number(r[3]));
 check('and ties keep the race order',
+  /* ⚠️ `parseInt`, not `Number`: an invited champion's rank cell reads "16†"
+     and `Number` makes that NaN, which compares false against everything and
+     would pass this check by accident. */
   finTied.every(r => true) && finT.rows.every((r, i, all) =>
     i === 0 || Number(all[i - 1][3]) > Number(r[3])
-    || Number(all[i - 1][0]) < Number(r[0])),
+    || parseInt(all[i - 1][0], 10) < parseInt(r[0], 10)),
   finT.rows.map(r => `${r[0]}:${r[3]}`).join(' '));
 
 /* The column in force is what a link to this table is about. */
@@ -5542,6 +5557,127 @@ await b.wait(200);
 check('and the default ordering does not',
   !/fo=/.test(await b.ev('location.hash')), await b.ev('location.hash'));
 
+
+/* ---- the carets, measured ----
+
+   ⚠️⚠️ The reader, 30 Nov 2026: *"the up and down arrows for sorting based on the
+   different columns are very small. They're almost invisible."* Both halves of
+   that were true — 9px on the *small* triangles, which draw at about a third of
+   their font size, at .22 opacity on an already muted header colour — so both
+   are asserted rather than eyeballed.
+   ==================================================================== */
+
+const finCaret = (await finOrder()).caret;
+check('a caret is drawn on a column that is not the one in force',
+  !!finCaret.dim, JSON.stringify(finCaret));
+check('big enough to see', finCaret.dim.size >= 11, JSON.stringify(finCaret));
+check('and dark enough to see', finCaret.dim.opacity >= 0.4, JSON.stringify(finCaret));
+check('drawn with the full-size triangle, not the small one',
+  /[\u25b2\u25bc]/.test(finCaret.dim.glyph)
+  && /[\u25b2\u25bc]/.test(finCaret.on.glyph), JSON.stringify(finCaret));
+
+/* ---- the total, which includes the team ties ----
+   ==================================================================== */
+
+const finTot = await finOrder();
+const finTotRecs = await b.ev('window.BST.finals.records()');
+check('the total is the draws and the ties added up',
+  finTot.rows.every((r, i) => {
+    const rec = finTotRecs[i];
+    const want = `${rec.totalWins}${'–'}${rec.totalLosses}`;
+    return r[12].replace(/\s/g, '') === want;
+  }),
+  finTot.rows.map((r, i) => `${r[12]} vs `
+    + `${finTotRecs[i].totalWins}-${finTotRecs[i].totalLosses}`).join(' | '));
+check('and is never smaller than the discipline on its own',
+  finTotRecs.every(r => r.totalWins >= r.wins && r.totalLosses >= r.losses),
+  finTotRecs.map(r => `${r.wins}/${r.totalWins}`).join(' '));
+
+/* ---- the field, which is not the top eight of the race ----
+
+   ⚠️⚠️ Clause 7.9 of the 2026 prospectus: at most **two players/pairs per
+   Member**, and an invitation for a reigning World Champion who has not
+   qualified as of right and is inside the top 20 of the World Rankings. Checked
+   against BWF's own published forty — "HSBC Race to Finals complete", 24 Nov
+   2026 — in the model suite; here the page is checked for saying it.
+   ==================================================================== */
+
+const finField = await b.ev('window.BST.finals.field()');
+eq('the field is eight', finField.seats.length, 8);
+check('the page knows how they were chosen', !!finField.rule,
+  JSON.stringify(finField.rule));
+const finBy = {};
+for (const s of finField.seats) finBy[s.member] = (finBy[s.member] || 0) + 1;
+check('no member association has three',
+  Object.values(finBy).every(n => n <= 2), JSON.stringify(finBy));
+check('men’s singles is in by invitation for the world champion',
+  finField.seats.some(s => s.seat === 'champion'),
+  JSON.stringify(finField.seats));
+check('and the page marks whoever that is',
+  finField.marks >= 1, String(finField.marks));
+check('the footnote says what the mark means',
+  finField.note.some(t => /reigning world champion/i.test(t)),
+  JSON.stringify(finField.note));
+check('and names whoever the cap removed',
+  finField.note.some(t => /not in the field/i.test(t)),
+  JSON.stringify(finField.note));
+check('the table marks the invited competitor too',
+  (await finOrder()).invited.length >= 1,
+  JSON.stringify((await finOrder()).invited));
+check('the page note states the rule',
+  /two per member association|2 per member association/i
+    .test((await b.ev('window.BST.finals.head()')).note),
+  (await b.ev('window.BST.finals.head()')).note);
+
+/* The mixed doubles is the one the reader counted. */
+await b.ev(`window.BST.finals.chip('Kind', 'XD')`);
+check('the mixed doubles file loads',
+  await b.until('window.BST.finals.ready()', { timeout: 60000 }));
+const finXD = await b.ev('window.BST.finals.field()');
+const finXDby = {};
+for (const s of finXD.seats) finXDby[s.member] = (finXDby[s.member] || 0) + 1;
+eq('China has two pairs in the mixed doubles, not four', finXDby.China, 2);
+check('and the page says which two the cap removed',
+  finXD.note.some(t => /China/.test(t) && /not in the field/.test(t)),
+  JSON.stringify(finXD.note));
+
+/* ---- the asterisk on a round nobody played ----
+
+   ⚠️⚠️ The reader, having seen the record corrected: *"in seasons, we do still
+   see two tournaments that she didn't win. Which would imply two losses. So
+   should we add some kind of asterisk or something? To the tournament where she
+   withdrew?"* Her 2026 holds eleven titles, one lost final and one round-of-16
+   exit that was a walkover — so the strip has to mark the third of those or it
+   contradicts the 60–1 above it.
+   ==================================================================== */
+
+await b.ev(`window.BST.finals.chip('Kind', 'WS')`);
+check('the women’s singles loads again',
+  await b.until('window.BST.finals.ready()', { timeout: 60000 }));
+await b.ev(`window.BST.finals.chip('Mode', 'seasons')`);
+await b.wait(300);
+const finStarCards = await b.ev('window.BST.finals.cards()');
+const finASYcard = finStarCards.find(c => /AN Se Young/i.test(c.who));
+check('her card is there', !!finASYcard, finStarCards.map(c => c.who).join(' | '));
+eq('one square on it is asterisked', finASYcard.stars, 1);
+check('and it is the tournament she withdrew from, named in the tooltip',
+  /walkover/i.test(finASYcard.starred[0]), finASYcard.starred[0]);
+check('whose tooltip says what BWF counts instead',
+  /BWF counts/.test(finASYcard.starred[0]), finASYcard.starred[0]);
+check('the strip says what the asterisk means',
+  /asterisk/i.test((await b.ev('window.BST.finals.head()')).note),
+  (await b.ev('window.BST.finals.head()')).note);
+/* ⚠️ And nowhere else: an asterisk on every square would say nothing. */
+check('the other seven cards are not all asterisked',
+  finStarCards.filter(c => c.stars > 0).length < finStarCards.length,
+  finStarCards.map(c => `${c.who}:${c.stars}`).join(' | '));
+
+/* Back to where the next block expects to find the page: men's singles, the
+   record table. */
+await b.ev(`window.BST.finals.chip('Mode', 'record')`);
+await b.ev(`window.BST.finals.chip('Kind', 'MS')`);
+await b.until('window.BST.finals.ready()', { timeout: 60000 });
+await b.wait(250);
 
 /* ---- the doubles, where a competitor is a pair ---- */
 

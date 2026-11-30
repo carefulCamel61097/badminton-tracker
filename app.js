@@ -20,6 +20,7 @@ import {
 } from './api.js';
 import {
   positionInfo, tournamentRunning, tournamentPhase, fillFraction, drawForKind, dominantDraw, seasonKinds,
+  drawMatches, FINALS_PER_MEMBER, FINALS_WORLD_RANK_DEPTH,
   defaultKind, seasonLevels, levelLabel, levelAbbr, boxSize, isTeamEvent,
   drawLadder, BOX_H, LEVEL, LEVEL_ORDER, NO_LEVEL,
   careerRows, gridGroup, gridSections, sectionCells, gridYears, gridGroupLabel, seasonLabels, GRID_ORDER,
@@ -232,21 +233,58 @@ function square(tmt, kind, preferred, label, opts = {}) {
   const box = boxSize(tmt.cat, state.sized);
 
   const weight = (LEVEL[tmt.cat] || {}).weight;
-  const wl = draw && draw.win != null ? ` · ${draw.win}-${draw.lose}` : '';
+
+  /* ⚠️⚠️ **The matches, not the rounds** — the same games rule the Finals
+     page's record is counted by, so a square and a record cannot disagree. The
+     reader found this the other way round: the record said one loss and the
+     strip still showed two tournaments she had not won, which is two.
+
+     ⚠️ A team tie keeps the per-draw fallback `finalsRecord` gives it: a tie
+     with no game totals is counted from the counters rather than read as a tie
+     nobody played. An individual draw does not, because a walkover-only entry
+     genuinely has no games and that is the case this whole rule exists to see. */
+  const counted = draw ? drawMatches(draw) : null;
+  const bare = !!(counted && !counted.games
+    && (counted.countedWins + counted.countedLosses) > 0);
+  const played = bare && tmt.team
+    ? { ...counted, wins: counted.countedWins, losses: counted.countedLosses,
+      unplayedWins: 0, unplayedLosses: 0 }
+    : counted;
+  const off = played ? played.unplayedWins + played.unplayedLosses : 0;
+  /* ⚠️⚠️ **The asterisk the reader asked for**, and on the loss side only. *"In
+     seasons, we do still see two tournaments that she didn't win. Which would
+     imply two losses. So should we add some kind of asterisk or something? To
+     the tournament where she withdrew?"* A bye does not change what a square
+     claims. A round the player is recorded as losing and never played does: the
+     square says R16 and it is read as "out in the round of 16". */
+  const starred = !!(played && played.unplayedLosses > 0);
+  const wl = draw && draw.win != null ? ` · ${played.wins}-${played.losses}` : '';
   const entered = draw ? `${draw.raw || draw.name} — ${info.full}${wl}` : 'did not enter';
   // Naming the ladder makes the gauge checkable: a quarter-final filling 2/5
   // and another filling 3/6 are both right, and the tooltip says why.
   const ladder = rounds ? `\n${Math.max(0, rounds - (info.steps || 0))} of ${rounds} rounds` : '';
+  /* The one figure on a square that does not match BWF's own website, said on
+     the square rather than in a footnote — a reader who checks checks here. */
+  const why = !off ? ''
+    : `\nBWF counts ${draw.win}-${draw.lose}: ${off} round${off === 1 ? '' : 's'}`
+      + ' produced no game at all'
+      + (played.unplayedLosses
+        ? ` — ${played.unplayedLosses === 1 ? 'a walkover' : 'walkovers'},`
+          + ' which is not a loss here'
+        : ` — ${played.unplayedWins === 1 ? 'a bye' : 'byes'},`
+          + ' which is not a win here');
   const tip = `${tmt.name}\n${tmt.level || 'Unknown level'}`
     + (weight != null ? ` · weight ${weight.toFixed(2)}` : '')
-    + `\n${entered}${ladder}`;
+    + `\n${entered}${ladder}${why}`;
 
   const inner = `<span class="tn">${esc(label != null ? label : tmt.short)}</span>`
     + `<span class="slot" style="height:${BOX_H}px">`
     + `<span class="box r-${draw ? info.tier : 'none'}"`
     + ` style="width:${box.w.toFixed(1)}px;height:${box.h.toFixed(1)}px;`
     + `font-size:${box.font.toFixed(1)}px;--pct:${pct}%">`
-    + `${esc(draw ? info.label : '')}</span></span>`
+    + `${esc(draw ? info.label : '')}`
+    + (starred ? '<i class="wo" aria-hidden="true">*</i>' : '')
+    + '</span></span>'
     + `<span class="lv">${esc(levelAbbr(tmt.cat))}</span>`;
 
   // Link back to BWF's own tournament page — their data, their pages.
@@ -3590,6 +3628,15 @@ const FIN_COLS = [
      Sorted on the wins, because a column holding two numbers has to sort on one. */
   { key: 'teamWins', label: 'Team', num: true, down: true,
     why: 'matches won and lost in team ties, which carry no placing of their own' },
+  /* ⚠️ **And then added up, because that is the figure people say out loud.** The
+     reader: *"I think it's also interesting to add a column with the total wins
+     and losses. So including team."* The two columns before it are the honest
+     split and neither is the number anybody quotes — AN Se Young's 2026 is
+     60–1 and 11–0, and what gets repeated is 71–1. Sorted on the wins, as
+     the Team column is: a column holding two numbers has to sort on one. */
+  { key: 'totalWins', label: 'Total', num: true, down: true,
+    why: 'every match together, this discipline and team ties — the figure'
+      + ' people quote, sorted on the wins' },
 ];
 
 const finCol = key => FIN_COLS.find(c => c.key === key) || FIN_COLS[0];
@@ -3669,6 +3716,92 @@ function finRecordOf(seasons) {
 
 const finPct = r => (r.rate == null ? '—' : `${(r.rate * 100).toFixed(1)}%`);
 
+/** The mark on a competitor who is in by invitation rather than by the race. */
+const FIN_SEAT_MARK = '†';
+
+const finSeatWhy = c => `In by invitation as the reigning world champion:`
+  + ` race #${c.rank}, which is not a qualifying place. Clause 7.9 guarantees a`
+  + ` place to a reigning World Champion who has not qualified as of right and`
+  + ` is inside the top ${FINALS_WORLD_RANK_DEPTH} of the World Rankings.`;
+
+/**
+ * Why these eight and not the eight at the top of the race.
+ *
+ * ⚠️⚠️ **The reader asked for the field and got the standings**, which is not the
+ * same thing: *"when I look at mixedouble, the list of 8 is incorrect. I can see
+ * that there are 4 Chinese teams in there."* Four cannot happen, and the fix is
+ * only half a fix if the page shows the right eight without saying why —
+ * somebody who knows the race table will look for the names that are missing
+ * from this one.
+ *
+ * So the rule is stated, the invitation is named, and everyone the rule removed
+ * is named with the rank they were removed from. Written from the `rule` block
+ * the harvest leaves in the file, so a file from before the rule existed simply
+ * prints nothing rather than a claim it cannot support.
+ */
+function finFieldNote(file) {
+  const rule = file && file.rule;
+  if (!rule) return '';
+  const cap = rule.perMember == null ? FINALS_PER_MEMBER : rule.perMember;
+  const size = rule.size == null ? FINALS_FIELD : rule.size;
+  const depth = rule.worldRankDepth == null
+    ? FINALS_WORLD_RANK_DEPTH : rule.worldRankDepth;
+  const bits = [];
+
+  for (const c of (file.competitors || []).filter(x => x.seat === 'champion')) {
+    const many = (c.players || []).length > 1;
+    bits.push(`${(c.players || []).map(p => p.n).join(' / ')}`
+      + ` ${many ? 'are' : 'is'} the reigning world champion${many ? 's' : ''} and`
+      + ` ${many ? 'hold' : 'holds'} a place by invitation rather than by the race`
+      + ` — race #${c.rank}, and inside the top ${depth} of the World`
+      + ' Rankings, which is the condition clause 7.9 sets.');
+  }
+
+  const capped = (rule.out || []).filter(o => o.why === 'cap');
+  if (capped.length) {
+    const members = [...new Set(capped.map(o => o.c).filter(Boolean))];
+    /* ⚠️ Exactly what is true, which is not quite "had three in the top eight".
+       France had two of the top eight; it was the champion's invitation that
+       made a third. The cap is what both cases have in common. */
+    bits.push(`${members.join(' and ') || 'One member association'} may enter at`
+      + ` most ${cap}, so `
+      + capped.map(o => `${o.n} (race #${o.rank})`).join(' and ')
+      + ` ${capped.length > 1 ? 'are' : 'is'} not in the field, although they`
+      + ` finished in the top ${size} of the race.`);
+  }
+
+  const below = (rule.out || []).filter(o => o.why === 'line');
+  if (below.length) {
+    bits.push(below.map(o => `${o.n} (race #${o.rank})`).join(' and ')
+      + ` finished in the top ${size} of the race and ${below.length > 1 ? 'are' : 'is'}`
+      + ' not in the field: the place went to the reigning world champions.');
+  }
+
+  if (!bits.length) return '';
+  return `<p class="note">${esc(bits.join(' '))}</p>`;
+}
+
+/**
+ * The Total column's tooltip: the two halves it is made of, and what they come
+ * to as a rate.
+ *
+ * ⚠️ The rate is in the tooltip and not in the column, because the column beside
+ * it already holds a percentage and two of them side by side read as a
+ * disagreement rather than as two different denominators.
+ */
+function finWhyTotal(r) {
+  if (!r.ties) {
+    return `${r.totalWins}–${r.totalLosses} in all. No team ties in this scope,`
+      + ' so this is the columns beside it unchanged.';
+  }
+  return `${r.wins}–${r.losses} in the draws and ${r.teamWins}–${r.teamLosses}`
+    + ` in ${r.ties} team tie${r.ties === 1 ? '' : 's'}:`
+    + ` ${r.totalWins}–${r.totalLosses} in all`
+    + (r.totalRate == null ? '' : ` (${(r.totalRate * 100).toFixed(1)}%)`)
+    + `. A tie carries no placing of its own, so none of it is a tournament`
+    + ' played or a title.';
+}
+
 /** A face, or the initials BWF has no photograph for. */
 function finFace(p) {
   const flag = p.f ? flagUrl({ flag_name_svg: p.f }) : '';
@@ -3692,10 +3825,20 @@ function finHead(c) {
     ages.join(' / '),
     fin.kind,
     c.points != null ? `${Math.round(c.points).toLocaleString()} race points` : '',
+    /* ⚠️ Said in words on the card, because the number beside it is a race rank
+       and on an invited champion that number is #16 or #23 — which reads as a
+       mistake until the reason for it is on the same line. */
+    c.seat === 'champion' ? 'reigning world champion, invited' : '',
   ].filter(Boolean);
 
+  const seatWhy = c.seat === 'champion'
+    ? finSeatWhy(c)
+    : 'place in the HSBC Race to Finals';
   return '<header class="finhead">'
-    + `<span class="finrank" title="place in the HSBC Race to Finals">${esc(String(c.rank))}</span>`
+    + `<span class="finrank${c.seat === 'champion' ? ' invited' : ''}"`
+    + ` title="${esc(seatWhy)}">${esc(String(c.rank))}`
+    + (c.seat === 'champion' ? `<i class="fdag">${esc(FIN_SEAT_MARK)}</i>` : '')
+    + '</span>'
     + `<span class="finfaces">${ps.map(finFace).join('')}</span>`
     + `<div class="ident"><h3 class="who">${esc(ps.map(p => p.n).join(' / '))}</h3>`
     + `<p class="meta"><span>${esc(bits.join(' · '))}</span></p></div></header>`;
@@ -3718,6 +3861,7 @@ function finRecordLine(r) {
     `${r.wins}–${r.losses} matches (${finPct(r)})`,
   ];
   if (r.ties) bits.push(`${r.teamWins}–${r.teamLosses} in team ties`);
+  if (r.ties) bits.push(`${r.totalWins}–${r.totalLosses} in all`);
   if (r.entered) bits.push(`${r.entered} to come`);
   return `<p class="finrec" title="${esc(finWhyRecord(r))}">`
     + `${esc(bits.join(' · '))}</p>`;
@@ -3801,6 +3945,10 @@ function finTableRows(file) {
     for (const set of finSets(c)) {
       out.push({
         rank: c.rank,
+        /* ⚠️ Kept off `who`, which is what the name column sorts on: a marker
+           inside the sort key would file the champion under its own glyph. */
+        seat: c.seat || 'race',
+        seatWhy: c.seat === 'champion' ? finSeatWhy(c) : '',
         who: set.pair ? set.pair.map(p => p.n).join(' / ') : set.player.n,
         pair: !!set.pair,
         ...finRecordOf(set.seasons),
@@ -3842,9 +3990,21 @@ function finRecordTable(file) {
 
   const cell = (r, col) => {
     if (col.key === 'who') return `<td class="fwho">${esc(r.who)}</td>`;
+    /* The rank column is where “why are they here” belongs, so the mark goes on
+       the rank and not on the name — an invited champion's race rank is the
+       figure that looks wrong, and this is the thing that explains it. */
+    if (col.key === 'rank') {
+      return `<td class="num"${r.seatWhy ? ` title="${esc(r.seatWhy)}"` : ''}>`
+        + `${r.rank}${r.seat === 'champion'
+          ? `<i class="fdag">${esc(FIN_SEAT_MARK)}</i>` : ''}</td>`;
+    }
     if (col.key === 'rate') {
       return `<td class="num strong" title="${esc(finWhyRecord(r))}">`
         + `${esc(finPct(r))}</td>`;
+    }
+    if (col.key === 'totalWins') {
+      return `<td class="num strong" title="${esc(finWhyTotal(r))}">`
+        + `${r.totalWins}–${r.totalLosses}</td>`;
     }
     if (col.key === 'teamWins') {
       return `<td class="num dim" title="${esc('matches in team ties, counted'
@@ -3862,7 +4022,12 @@ function finRecordTable(file) {
     /* ⚠️ A caret on **every** sortable column, dimmed where it is not the one
        in force. A control a reader cannot see is not a control, and a header
        that grew an arrow only once it had been clicked would never be clicked. */
-    const caret = on && fin.dir === 'asc' ? '\u25b4' : '\u25be';
+    /* ⚠️ **The full-size triangles, not the small ones.** The reader: *"the up
+       and down arrows for sorting based on the different columns are very small.
+       They're almost invisible."* ▴ and ▾ draw at about a third of their
+       font size and ▲ and ▼ fill it, so the glyph moved as well as the size
+       and the contrast — see `.fintab th .caret` in styles.css. */
+    const caret = on && fin.dir === 'asc' ? '\u25b2' : '\u25bc';
     return `<th${col.num ? ' class="num"' : ''} data-fsort="${col.key}"`
       + ` aria-sort="${on ? (fin.dir === 'desc' ? 'descending' : 'ascending') : 'none'}"`
       + ' tabindex="0" role="button"'
@@ -3871,12 +4036,18 @@ function finRecordTable(file) {
   }).join('');
 
   const off = rows.reduce((n, r) => n + r.unplayed, 0);
-  const foot = off
+  const dagger = rows.some(r => r.seat === 'champion')
+    ? `<p class="note">${FIN_SEAT_MARK} In by invitation as the reigning world`
+      + ' champion rather than by the race. Clause 7.9 guarantees a place to a'
+      + ' reigning World Champion who has not qualified as of right and is inside'
+      + ` the top ${FINALS_WORLD_RANK_DEPTH} of the World Rankings.</p>`
+    : '';
+  const foot = (off
     ? `<p class="note">BWF\u2019s own counters hold ${off} more`
       + ` round${off === 1 ? '' : 's'} than these: byes, and walkovers from`
       + ' opponents who withdrew before the match started. None of them produced'
       + ' a game, so none of them is counted as a match here.</p>'
-    : '';
+    : '') + dagger;
 
   return '<table class="fintab"><thead><tr>' + head + '</tr></thead><tbody>'
     + rows.map(r => '<tr>' + FIN_COLS.map(col => cell(r, col)).join('') + '</tr>').join('')
@@ -3895,7 +4066,10 @@ const FIN_SCOPE_WHY = {
     + ' neither of which produces one — are not wins or losses here, whatever'
     + ' BWF’s own match counter says. Click a column to sort by it.',
   seasons: 'One square per tournament in this discipline, filled by how far they'
-    + ' got and sized by what the event was worth — the Seasons page’s own strip.',
+    + ' got and sized by what the event was worth — the Seasons page’s own'
+    + ' strip. An asterisk marks a square holding a round nobody played: the'
+    + ' opponent withdrew before the match started, so it is not counted as a'
+    + ' loss and the square is not the exit it looks like.',
 };
 
 function renderFinKinds() {
@@ -3956,13 +4130,25 @@ function renderFinals() {
     ? 'BWF has not published the draw, so this is the top of the race rather than the field'
     : 'BWF has published the draw';
 
+  /* ⚠️⚠️ **Not “the top eight of the race”, which is what this said until the
+     reader counted four Chinese pairs in the mixed doubles.** The field is the
+     race *filtered*: at most two per member association, and a reigning world
+     champion holds a place whatever the race says. `finFieldNote` names the
+     consequences under the body; this is the rule itself. */
+  const rule = (file && file.rule) || null;
+  const cap = rule && rule.perMember != null ? rule.perMember : FINALS_PER_MEMBER;
+  const how = `the top ${FINALS_FIELD} of the HSBC Race to Finals, at most ${cap}`
+    + ' per member association, plus any reigning world champion inside the top'
+    + ` ${rule && rule.worldRankDepth != null
+      ? rule.worldRankDepth : FINALS_WORLD_RANK_DEPTH}`
+    + ' of the World Rankings';
   $('finNote').textContent = !file ? ''
     : (file.provisional
-      ? `The top ${FINALS_FIELD} of the HSBC Race to Finals as it stood on `
-        + `${prettyDay(file.generated)} — BWF has not drawn the groups yet, so`
-        + ` withdrawals can still move the line. ${FIN_SCOPE_WHY[fin.mode] || ''}`
-      : `The field as BWF drew it, harvested ${prettyDay(file.generated)}. `
-        + (FIN_SCOPE_WHY[fin.mode] || ''));
+      ? `Who qualifies: ${how}. As the race stood on ${prettyDay(file.generated)}`
+        + ' — BWF has not drawn the groups yet, so withdrawals can still move the'
+        + ` line. ${FIN_SCOPE_WHY[fin.mode] || ''}`
+      : `The field as BWF drew it, harvested ${prettyDay(file.generated)}:`
+        + ` ${how}. ${FIN_SCOPE_WHY[fin.mode] || ''}`);
 
   const body = $('finBody');
   if (fin.errors[fin.kind]) {
@@ -3973,9 +4159,10 @@ function renderFinals() {
     body.innerHTML = '<p class="gnote">Reading the harvested field…</p>';
     return;
   }
-  body.innerHTML = fin.mode === 'record'
+  body.innerHTML = (fin.mode === 'record'
     ? finRecordTable(file)
-    : file.competitors.map(finSeasonsCard).join('');
+    : file.competitors.map(finSeasonsCard).join(''))
+    + finFieldNote(file);
 }
 
 function setFinKind(code) {
@@ -6423,6 +6610,12 @@ window.BST = {
       note: (card.querySelector('.finnote') || {}).textContent || '',
       years: [...card.querySelectorAll('.srow')].map(r => Number(r.dataset.year)),
       squares: card.querySelectorAll('.sq').length,
+      /* The asterisks: how many squares hold a round nobody played, and the
+         tooltip of each, so a suite can say which tournament it was. */
+      stars: card.querySelectorAll('.box .wo').length,
+      starred: [...card.querySelectorAll('.sq')]
+        .filter(sq => sq.querySelector('.box .wo'))
+        .map(sq => (sq.getAttribute('title') || '').replace(/\n/g, ' | ')),
       /* Every square's level badge, so a suite can say the strip is really
          filtered to the one discipline rather than trusting the count. */
       draws: [...new Set([...card.querySelectorAll('.sq')]
@@ -6432,7 +6625,7 @@ window.BST = {
     /** The table, read back off the DOM. */
     table: () => ({
       head: [...document.querySelectorAll('.fintab th')].map(t =>
-        t.textContent.replace(/[\u25be\u25b4]/g, '')),
+        t.textContent.replace(/[\u25be\u25b4\u25bc\u25b2]/g, '')),
       /** Which column the header says it is in order of, and which way. */
       order: [...document.querySelectorAll('.fintab th')].map(t => ({
         key: t.dataset.fsort,
@@ -6442,6 +6635,27 @@ window.BST = {
       })),
       rows: [...document.querySelectorAll('.fintab tbody tr')].map(r =>
         [...r.children].map(c => c.textContent)),
+      /* Which rows are in by invitation, read off the mark rather than off the
+         model — the mark is the thing a reader sees. */
+      invited: [...document.querySelectorAll('.fintab tbody tr')]
+        .filter(r => r.querySelector('.fdag'))
+        .map(r => r.children[1].textContent),
+      /* The carets, measured. The reader called them almost invisible and the
+         fix is two numbers, so the two numbers are what gets asserted. */
+      caret: (() => {
+        const read = c => {
+          if (!c) return null;
+          const s = getComputedStyle(c);
+          return { size: parseFloat(s.fontSize), opacity: parseFloat(s.opacity),
+            glyph: c.textContent };
+        };
+        /* ⚠️ The **dim** one is the one the reader could not see: the lit caret
+           is at full opacity and would pass any check by accident. */
+        return {
+          dim: read(document.querySelector('.fintab th[aria-sort="none"] .caret')),
+          on: read(document.querySelector('.fintab th .caret.on')),
+        };
+      })(),
       foot: ([...document.querySelectorAll('#finBody .note')][0] || {}).textContent || '',
     }),
     /** Sort the way a reader does: by clicking the header. */
@@ -6466,6 +6680,18 @@ window.BST = {
       if (c) c.click();
       return { kind: fin.kind, mode: fin.mode, scope: fin.scope, who: fin.who };
     },
+    /** Who is in, with the rank and the reason — the field, not the standings. */
+    field: () => ({
+      seats: ((finFile() || {}).competitors || []).map(c => ({
+        rank: c.rank,
+        seat: c.seat || 'race',
+        who: (c.players || []).map(p => p.n).join(' / '),
+        member: ((c.players || [])[0] || {}).c || '',
+      })),
+      rule: (finFile() || {}).rule || null,
+      note: [...document.querySelectorAll('#finBody .note')].map(p => p.textContent),
+      marks: document.querySelectorAll('#finBody .fdag, #finBody .finrank.invited').length,
+    }),
     head: () => ({
       title: $('finTitle').textContent,
       when: $('finWhen').textContent,

@@ -1144,6 +1144,76 @@ start upwards, because those are already in their natural order. The race rank i
 always, so eight competitors on the same number of titles do not reshuffle between renders.
 The column in force travels in the link as `fo=rate.desc`.
 
+#### ⚠️⚠️ The top eight of the race is not the field
+
+The reader, 30 Nov 2026: *“when I look at mixedouble, the list of 8 is incorrect. I can see
+that there are 4 Chinese teams in there. The teams that go to the World Cup finals are not
+just the top 8. They are also based on that there are only 2 teams per country allowed, and
+also that the world champion or Olympic champion in a different year is automatically
+included.”* Right, and the page had been showing the standings and calling them the field.
+
+Clause 7.9 of the 2026 prospectus: the top eight of the HSBC Race to Finals are invited,
+**at most two players/pairs per Member**, and BWF **grants an invitation to a reigning World
+Champion** who has not qualified as of right and is inside the **top 20 of the World
+Rankings**. `finalsField` in `model.js` applies it: champion seated first, then the race in
+rank order skipping a full Member, stop at eight.
+
+**Seating the champion first is the load-bearing part.** Alex LANIER is the 2026 world champion
+at race #16 and France also holds #1 and #8. Champion-first gives France Lanier and Christo
+POPOV, which is what BWF published; race-first would have filled France with the two POPOVs
+and excluded a champion who is guaranteed a place.
+
+**It was checked against BWF’s own forty, not against our own reasoning.** BWF’s *“HSBC Race
+to Finals complete”*, 24 Nov 2026, names every qualifier in all five disciplines, and the rule
+reproduces every one: MS swaps Toma Junior POPOV for LANIER, WS drops Japan’s third for
+Thailand’s second, MD is unchanged, WD reaches **race #23** for BAEK Ha Na / LEE So Hee, XD
+drops two of China’s four and reaches #10. `tools/probe-qualify.mjs` is how that was measured
+and `tests/test_model.mjs` pins each case.
+
+**The champions come from our own data.** `data/podium-<year>.json` already holds every event’s
+winner by player id, so the harvest reads the reigning champion out of the repository rather
+than off a press release. *Reigning* means the most recent, walking back — an Olympic year has
+no individual World Championships.
+
+**What BWF does not give.** The race table’s `qual` column was `null` on every row of all five
+disciplines, and the Finals’ own draw was unpublished, so there was nothing authoritative to
+read and the rule had to be implemented. Once the draw lands it beats the rule, and the file’s
+`provisional` flag is how the page knows.
+
+#### ⚠️⚠️ An asterisk on a round nobody played
+
+Having seen the record corrected, the reader: *“in seasons, we do still see two tournaments
+that she didn’t win. Which would imply two losses. So should we add some kind of asterisk or
+something? To the tournament where she withdrew?”* The record said 60–1 and the strip still
+drew two tournaments she had not won — eleven titles, one lost final, and one round-of-16 exit
+that was a **walkover**.
+
+So `square` counts from the games too, through `drawMatches`, and marks the loss side:
+`unplayedLosses > 0` puts an asterisk in the corner of the box and the tooltip says what BWF
+counts instead. **On the loss side only** — a bye does not change what a square claims, but a
+round somebody is recorded as losing and never played does, because the square says R16 and is
+read as “out in the round of 16”.
+
+A team tie keeps the per-draw fallback `finalsRecord` gives it: a tie with no game totals is
+counted from the counters rather than read as a tie nobody played. An individual draw does not,
+because a walkover-only entry genuinely has no games and that is the case the whole rule exists
+to see.
+
+#### Total, and carets you can see
+
+*“I think it’s also interesting to add a column with the total wins and losses. So including
+team.”* **Total** is the discipline and the team ties added up — 71–1 for AN Se Young’s 2026 —
+with the split still beside it, because a denominator a reader cannot take apart is one they
+cannot check. The rate stays on the discipline alone: two percentages side by side read as a
+disagreement rather than as two denominators.
+
+*“The up and down arrows for sorting based on the different columns are very small. They’re
+almost invisible.”* Two things were wrong and both moved. ▴ and ▾ are the *small* triangles
+and draw at about a third of their font size, where ▲ and ▼ fill it; and .22 opacity on an
+already muted header colour is most of the way to nothing. Now 11px at .45, .8 on hover, full
+on the column in force. The suite measures both numbers off `getComputedStyle` rather than
+eyeballing them.
+
 #### A pair is not either half of it
 
 In the doubles a competitor is a partnership and BWF ships no partner (2.4). `pairSeasons`

@@ -55,6 +55,7 @@ import {
   reviveFinals, reviveFinalsTmt, reviveFinalsCareer,
   finalsRecord, finalsSeasons, finalsScope,
   pairSeasons, isJunior, FINALS_SCOPES, FINALS_SCOPE_DEFAULT, FINALS_FIELD,
+  drawMatches, finalsField, FINALS_PER_MEMBER, FINALS_WORLD_RANK_DEPTH,
 } from '../model.js';
 import {
   posterLayout, scorePosterLayout, gridPosterLayout, honoursPosterLayout,
@@ -5664,8 +5665,17 @@ const fn_wd = reviveFinals(fn_read('WD'));
 eq('the field is eight', fn_ms.competitors.length, FINALS_FIELD);
 eq('a singles competitor is one player', fn_ms.competitors[0].players.length, 1);
 eq('a doubles competitor is two', fn_wd.competitors[0].players.length, 2);
+/* ⚠️⚠️ **The ranks no longer run 1..8, and that is the fix rather than a
+   regression.** The field is the race *filtered* — at most two per member
+   association, plus a reigning champion — so men’s singles runs 1-7 and then
+   #16, and women’s doubles 1-7 and then #23. What is still true is that they
+   ascend, and that the first of them is the leader of the race. */
 check('every competitor carries a race rank',
-  fn_ms.competitors.every((c, i) => c.rank === i + 1));
+  fn_ms.competitors.every(c => Number(c.rank) >= 1));
+eq('the leader of the race is in the field', fn_ms.competitors[0].rank, 1);
+check('and the ranks ascend, with gaps where the rule removed somebody',
+  fn_ms.competitors.every((c, i, all) => i === 0 || c.rank > all[i - 1].rank),
+  fn_ms.competitors.map(c => c.rank).join(' '));
 check('and the race points fall as the rank does',
   fn_ms.competitors.every((c, i, all) => i === 0 || c.points <= all[i - 1].points));
 check('every player has a career', fn_ms.competitors.every(c =>
@@ -5927,6 +5937,200 @@ if (fn_asy) {
     `${fn_sr.wins}-${fn_sr.losses}, BWF ${fn_sr.countedWins}-${fn_sr.countedLosses}`);
   check('and the counters are never the smaller',
     fn_sr.countedWins >= fn_sr.wins && fn_sr.countedLosses >= fn_sr.losses);
+}
+
+/* ============ the games rule, on its own ============
+   `drawMatches` is where the rule lives now, and `finalsRecord` calls it. Both
+   are tested: the sum through the record, and the arithmetic here. */
+
+const dm_of = (w, l, gw, gl) => drawMatches({ win: w, lose: l, games: { win: gw, lose: gl } });
+
+eq('a straight two-game win is one match won', `${dm_of(1, 0, 2, 0).wins}`, '1');
+eq('and nothing lost', `${dm_of(1, 0, 2, 0).losses}`, '0');
+const dm_wo = dm_of(1, 1, 2, 0);
+eq('AN Se Young’s Japan Open counts one win', `${dm_wo.wins}`, '1');
+eq('and no loss, because the walkover produced no game', `${dm_wo.losses}`, '0');
+eq('the loss BWF counted is reported as unplayed', `${dm_wo.unplayedLosses}`, '1');
+eq('and the win side is untouched', `${dm_wo.unplayedWins}`, '0');
+
+/* ⚠️ A bye is the other half of the same arithmetic, and it is on the win side:
+   a player seeded past a round has a win BWF counted and no games for it. */
+const dm_bye = dm_of(5, 0, 8, 1);
+eq('a bye leaves four played wins out of five rounds', `${dm_bye.wins}`, '4');
+eq('and names the fifth as unplayed', `${dm_bye.unplayedWins}`, '1');
+
+/* ⚠️⚠️ **A retirement is a match that was played**, and the rule keeps it as long
+   as two games were finished. 1-2 in games with a loss is a loss. */
+const dm_ret = dm_of(0, 1, 1, 2);
+eq('a retirement after two games is still a loss', `${dm_ret.losses}`, '1');
+eq('and nothing is called unplayed', `${dm_ret.unplayedLosses}`, '0');
+
+/* ⚠️ **No fallback at this level, on purpose.** A draw with no games at all is
+   either a walkover-only entry or a file harvested before the games were kept,
+   and nothing about one draw can tell those apart. The caller decides. */
+const dm_bare = dm_of(0, 1, 0, 0);
+eq('a draw with no games counts no matches', `${dm_bare.wins + dm_bare.losses}`, '0');
+eq('and says the games were zero', `${dm_bare.games}`, '0');
+
+eq('an absent draw is all zeroes',
+  `${drawMatches(null).wins}-${drawMatches(null).losses}`, '0-0');
+
+/* ============ the totals, which include the team ties ============ */
+
+const dt_tmt = (id, name, pos, w, l, gw, gl, extra = {}) => ({
+  tournamentId: id, name, cat: '23', start: '2026-03-02', end: '2026-03-07',
+  draws: [{ name, position: pos, win: w, lose: l, games: { win: gw, lose: gl } }],
+  ...extra,
+});
+const dt_rec = finalsRecord([
+  dt_tmt(1, 'WS', '1st', 5, 0, 10, 2),
+  { tournamentId: 2, name: 'BWF Uber Cup Finals 2026', cat: '12', team: true,
+    start: '2026-04-24', end: '2026-05-03',
+    draws: [{ name: 'SINGLES', raw: 'Singles', position: null,
+      win: 4, lose: 0, games: { win: 8, lose: 1 } }] },
+], 'WS', { today: '2026-11-30' });
+eq('the draws are counted on their own', `${dt_rec.wins}-${dt_rec.losses}`, '5-0');
+eq('the team tie is counted apart', `${dt_rec.teamWins}-${dt_rec.teamLosses}`, '4-0');
+eq('and the total is the two added up',
+  `${dt_rec.totalWins}-${dt_rec.totalLosses}`, '9-0');
+eq('the total has its own denominator', `${dt_rec.totalMatches}`, '9');
+eq('and its own rate', `${dt_rec.totalRate}`, '1');
+check('a tie is never a tournament played', dt_rec.played === 1);
+check('nor a title', dt_rec.titles === 1);
+
+const dt_none = finalsRecord([], 'WS', { today: '2026-11-30' });
+eq('an empty career totals nothing', `${dt_none.totalWins}-${dt_none.totalLosses}`, '0-0');
+check('and has no total rate rather than a zero one', dt_none.totalRate === null);
+
+/* ============ the eight who qualify, which is not the top eight ============
+
+   ⚠️⚠️ **The reader counted four Chinese pairs in the mixed doubles**, which
+   clause 7.9 forbids. Every case below is the 2026 field as BWF published it on
+   24 Nov 2026 in “HSBC Race to Finals complete”, with the race ranks and Members
+   measured off `rankId=9` on 30 Nov 2026. If BWF's list and this function ever
+   disagree, this function is wrong. */
+
+const fq_read = fn_read;
+const fq_rows = spec => spec.map(([rank, member, id]) =>
+  ({ rank, member, ids: [id || `p${rank}`] }));
+const fq_seats = r => r.field.map(c => `${c.rank}${c.seat === 'champion' ? '*' : ''}`).join(' ');
+const fq_out = r => r.out.map(c => `${c.rank}/${c.why}`).join(' ');
+
+eq('the cap is two per member association', `${FINALS_PER_MEMBER}`, '2');
+eq('and the invitation reaches twenty deep in the world rankings',
+  `${FINALS_WORLD_RANK_DEPTH}`, '20');
+
+/* --- mixed doubles: four Chinese pairs in the top eight, two may enter --- */
+const fq_xd = finalsField(fq_rows([
+  [1, 'China'], [2, 'China'], [3, 'Denmark'], [4, 'China'], [5, 'France', 'gic'],
+  [6, 'China'], [7, 'Chinese Taipei'], [8, 'Japan'], [9, 'Thailand'], [10, 'Japan'],
+  [11, 'Malaysia'], [12, 'Malaysia'],
+]), { guaranteed: [{ ids: ['gic'], worldRank: 3 }] });
+eq('mixed doubles takes two of China’s four and reaches race #10',
+  fq_seats(fq_xd), '1 2 3 5 7 8 9 10');
+eq('and names both pairs the cap removed', fq_out(fq_xd), '4/cap 6/cap');
+eq('the field is still eight', `${fq_xd.field.length}`, `${FINALS_FIELD}`);
+check('China has exactly two',
+  fq_xd.field.filter(c => c.member === 'China').length === 2);
+check('Chinese Taipei is not counted against China',
+  fq_xd.field.some(c => c.member === 'Chinese Taipei'));
+check('the reigning champions qualified on the race, so they are not invitees',
+  fq_xd.invited.length === 0);
+
+/* --- women’s singles: Japan’s third drops, Thailand’s second comes up --- */
+const fq_ws = finalsField(fq_rows([
+  [1, 'Japan'], [2, 'Korea', 'asy'], [3, 'China'], [4, 'China'], [5, 'Japan'],
+  [6, 'India'], [7, 'Japan'], [8, 'Thailand'], [9, 'Thailand'], [10, 'Indonesia'],
+]), { guaranteed: [{ ids: ['asy'], worldRank: 1 }] });
+eq('women’s singles drops Japan’s third', fq_seats(fq_ws), '1 2 3 4 5 6 8 9');
+eq('and says the cap did it', fq_out(fq_ws), '7/cap');
+check('AN Se Young is the reigning champion and race #2, so she is not an invitee',
+  fq_ws.invited.length === 0 && fq_ws.field.some(c => c.rank === 2));
+
+/* --- men’s doubles: the rule changes nothing --- */
+const fq_md = finalsField(fq_rows([
+  [1, 'Malaysia'], [2, 'Korea'], [3, 'Japan'], [4, 'Indonesia'], [5, 'China', 'lwk'],
+  [6, 'England'], [7, 'Denmark'], [8, 'China'], [9, 'Malaysia'], [10, 'Indonesia'],
+]), { guaranteed: [{ ids: ['lwk'], worldRank: 3 }] });
+eq('men’s doubles is the top eight unchanged', fq_seats(fq_md), '1 2 3 4 5 6 7 8');
+eq('with nobody removed', fq_out(fq_md), '');
+
+/* --- men’s singles: the champion is seated first, and that is the whole point
+       — France holds race #1 and race #8, and the champion is race #16. Running
+       the race first would fill France with the two POPOVs and leave out a
+       champion who is guaranteed a place. BWF published Lanier and Christo
+       Popov. --- */
+const fq_ms = finalsField(fq_rows([
+  [1, 'France'], [2, 'Denmark'], [3, 'Indonesia'], [4, 'Thailand'], [5, 'Canada'],
+  [6, 'India'], [7, 'Chinese Taipei'], [8, 'France'], [9, 'Japan'], [10, 'Indonesia'],
+  [16, 'France', 'lanier'],
+]), { guaranteed: [{ ids: ['lanier'], worldRank: 6 }] });
+eq('men’s singles seats the champion and loses France’s second',
+  fq_seats(fq_ms), '1 2 3 4 5 6 7 16*');
+eq('and the cap is the reason given', fq_out(fq_ms), '8/cap');
+eq('the champion is reported as an invitee', `${fq_ms.invited.length}`, '1');
+eq('and by the rank they actually hold', `${fq_ms.invited[0].rank}`, '16');
+check('France has two and not three',
+  fq_ms.field.filter(c => c.member === 'France').length === 2);
+
+/* --- women’s doubles: the champions were race #23, and nobody was capped --- */
+const fq_wd = finalsField(fq_rows([
+  [1, 'Malaysia'], [2, 'Japan'], [3, 'Japan'], [4, 'China'], [5, 'Chinese Taipei'],
+  [6, 'Bulgaria'], [7, 'Indonesia'], [8, 'United States of America'], [9, 'Japan'],
+  [23, 'Korea', 'baek'],
+]), { guaranteed: [{ ids: ['baek'], worldRank: 2 }] });
+eq('women’s doubles reaches race #23 for the champions',
+  fq_seats(fq_wd), '1 2 3 4 5 6 7 23*');
+eq('and the eighth of the race is below the line, not capped',
+  fq_out(fq_wd), '8/line');
+
+/* --- the invitation’s condition is a condition --- */
+const fq_far = finalsField(fq_rows([
+  [1, 'Japan'], [2, 'Korea'], [3, 'China'], [4, 'China'], [5, 'Japan'],
+  [6, 'India'], [7, 'Thailand'], [8, 'Denmark'], [9, 'France', 'cold'],
+]), { guaranteed: [{ ids: ['cold'], worldRank: 44 }] });
+eq('a champion outside the top twenty is not invited', fq_seats(fq_far),
+  '1 2 3 4 5 6 7 8');
+eq('and is reported as refused rather than silently dropped',
+  `${fq_far.refused.length}`, '1');
+
+const fq_unranked = finalsField(fq_rows([
+  [1, 'Japan'], [2, 'Korea'], [3, 'China'], [4, 'China'], [5, 'Japan'],
+  [6, 'India'], [7, 'Thailand'], [8, 'Denmark'],
+]), { guaranteed: [{ ids: ['ghost'], worldRank: 1 }] });
+eq('a champion missing from the standings cannot be seated',
+  fq_unranked.field.length, 8);
+
+/* ⚠️ A doubles player who changed partner mid-season is in the table twice, so
+   the match has to be on the whole pair and not on either half of it. */
+const fq_split = finalsField([
+  { rank: 1, member: 'China', ids: ['a', 'b'] },
+  { rank: 2, member: 'Korea', ids: ['a', 'c'] },
+  { rank: 3, member: 'Japan', ids: ['d', 'e'] },
+], { size: 2, guaranteed: [{ ids: ['a', 'c'], worldRank: 1 }] });
+eq('a half-matching pair is a different competitor',
+  fq_split.field.map(c => c.rank).join(' '), '1 2');
+
+/* --- and the real files say the same thing --- */
+for (const fq_code of ['MS', 'WS', 'MD', 'WD', 'XD']) {
+  const fq_file = fq_read(fq_code);
+  if (!fq_file) continue;
+  eq(`the ${fq_code} file holds eight competitors`, fq_file.competitors.length, 8);
+  check(`the ${fq_code} file records how they were chosen`, !!fq_file.rule,
+    JSON.stringify(Object.keys(fq_file)));
+  if (!fq_file.rule) continue;
+  eq(`${fq_code} caps at two per member`, fq_file.rule.perMember, 2);
+  const fq_by = new Map();
+  for (const c of fq_file.competitors) {
+    const m = (c.players[0] || {}).c || '?';
+    fq_by.set(m, (fq_by.get(m) || 0) + 1);
+  }
+  const fq_over = [...fq_by.entries()].filter(([, n]) => n > 2);
+  check(`no member association has three in the ${fq_code} field`,
+    fq_over.length === 0, JSON.stringify(fq_over));
+  check(`every ${fq_code} competitor says how it got there`,
+    fq_file.competitors.every(c => c.seat === 'race' || c.seat === 'champion'),
+    JSON.stringify(fq_file.competitors.map(c => c.seat)));
 }
 
 process.exit(report());

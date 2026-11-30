@@ -23,12 +23,20 @@
  * should not pay for the other four. Men's doubles is the largest at sixteen
  * careers.
  *
- * ⚠️ **The field is the HSBC Race to Finals, which is not the Finals field.**
- * `rankId: 9` is the race standings — the top eight of it qualify, but BWF has
- * not drawn the groups yet and withdrawals move the line. Every file says
- * `"provisional": true` until the tournament's own draw is published, and the
- * page says so too. A page that quietly presented the race as the field would
- * be wrong for the fortnight that matters most.
+ * ⚠️⚠️ **The top eight of the race is not the field, and the reader found that
+ * before this tool did.** On 30 Nov 2026 the mixed doubles page showed four
+ * Chinese pairs. Clause 7.9 of the prospectus allows **two per Member
+ * Association**, and grants an invitation to a **reigning World Champion** who
+ * has not qualified as of right and is inside the top 20 of the World Rankings.
+ * So this reads the standings far deeper than eight — a champion was as deep as
+ * race #23 — and `finalsField` applies the rule. See there for the clause in
+ * full and for the check against BWF's own published forty.
+ *
+ * ⚠️ **The field is still provisional.** `rankId: 9` is the race standings and
+ * BWF had not drawn the groups on 30 Nov 2026; withdrawals move the line and
+ * the race table carries no qualification flag of its own (`qual` was null on
+ * every row of all five disciplines). Every file says `"provisional": true`
+ * until the tournament's own draw is published, and the page says so too.
  *
  * ⚠️ **The careers are stored as `parseSeason` leaves them**, minus the fields
  * no view reads. Reviving them client-side gives back the same shape the Seasons
@@ -40,21 +48,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sweepProfiles } from '../tests/browser.mjs';
-import { parseSeason, FINALS_NAME } from '../model.js';
+import {
+  parseSeason, FINALS_NAME, finalsField, FINALS_FIELD, FINALS_PER_MEMBER,
+  FINALS_WORLD_RANK_DEPTH,
+} from '../model.js';
 
 const API = 'https://extranet-lv.bwfbadminton.com/api/';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SEP = String.fromCharCode(1);
 
-/* The race categories, which are not the world ranking ones: 57..61 against
-   6..10. Mirrored from `RANKING_CATEGORIES` in api.js, which the browser
-   bundle owns and a tool cannot import without dragging the fetch layer in. */
+/* Both category sets, because the field needs both tables: the race is
+   `rankId 9` with catIds 57..61, and clause 7.9's condition on a reigning
+   champion is the *World* Rankings, `rankId 2` with catIds 6..10. Mirrored from
+   `RANKING_CATEGORIES` in api.js, which the browser bundle owns and a tool
+   cannot import without dragging the fetch layer in. */
 const CATS = [
-  { code: 'MS', race: 57, doubles: false, label: "Men's singles" },
-  { code: 'WS', race: 58, doubles: false, label: "Women's singles" },
-  { code: 'MD', race: 59, doubles: true, label: "Men's doubles" },
-  { code: 'WD', race: 60, doubles: true, label: "Women's doubles" },
-  { code: 'XD', race: 61, doubles: true, label: 'Mixed doubles' },
+  { code: 'MS', race: 57, world: 6, doubles: false, label: "Men's singles" },
+  { code: 'WS', race: 58, world: 7, doubles: false, label: "Women's singles" },
+  { code: 'MD', race: 59, world: 8, doubles: true, label: "Men's doubles" },
+  { code: 'WD', race: 60, world: 9, doubles: true, label: "Women's doubles" },
+  { code: 'XD', race: 61, world: 10, doubles: true, label: 'Mixed doubles' },
 ];
 
 const arg = (flag, fallback) => {
@@ -66,7 +79,7 @@ const has = flag => process.argv.includes(flag);
 const SEASON = Number(arg('--season', new Date().getUTCFullYear()));
 const ONLY = String(arg('--draw', '')).toUpperCase();
 const FIELD_ONLY = has('--field');
-const FIELD_SIZE = Number(arg('--size', 8));
+const FIELD_SIZE = Number(arg('--size', FINALS_FIELD));
 const YEAR_FLOOR = 2005;      // app.js's own floor
 const EMPTY_RUN = 2;          // app.js's own rule for the end of a career
 
@@ -170,31 +183,90 @@ async function profileOf(p) {
   if (s.slug) p.slug = s.slug;
 }
 
-/** The race standings for one discipline, best first. */
-async function fieldOf(cat) {
-  const r = await get(`vue-rankingtable?rankId=9&catId=${cat.race}&page=1`
-    + `&drawCount=1&searchKey=&publicationId=0&doubles=${cat.doubles}&pageKey=10`);
-  const rows = rowsOf(r.json);
-  if (!rows.length) {
-    console.log(`  ${cat.code}: the race table came back empty (HTTP ${r.status})`);
-    return [];
+/** One standings row, in the shape `finalsField` reads. */
+function entryOf(row, nth) {
+  const players = [
+    personOf(row.player1_model, row, 1),
+    personOf(row.player2_model, row, 2),
+  ].filter(Boolean);
+  if (!players.length) return null;
+  return {
+    rank: Number(row.rank) || nth,
+    points: Number(row.points != null ? row.points : row.total_points) || null,
+    tournaments: Number(row.tournament_cnt != null ? row.tournament_cnt
+      : row.tournaments_count) || null,
+    players,
+    /* ⚠️ The two fields the rule turns on, and neither is on the player model.
+       The Member is the country *name* — by name because BWF's flag file names
+       include `india_1`, and whole because “China” and “Chinese Taipei” share a
+       prefix and a truncated key counts a Taipei pair against China. */
+    member: players[0].c || '',
+    ids: players.map(x => String(x.id)),
+  };
+}
+
+/**
+ * One ranking table, as deep as asked.
+ *
+ * ⚠️ **Deeper than eight, and it has to be.** Every competitor the cap removes
+ * pulls one more up — mixed doubles lost two of China's four and reached race
+ * #10 — and a reigning champion can be far below that: BAEK Ha Na / LEE So Hee
+ * were race #23 and still in the field. BWF serves these fifteen at a time, so
+ * this pages until it has `want` rows or the table runs out.
+ */
+async function tableOf(cat, rankId, catId, want) {
+  const rows = [];
+  for (let page = 1; page <= Math.ceil(want / 15) + 1; page++) {
+    const r = await get(`vue-rankingtable?rankId=${rankId}&catId=${catId}&page=${page}`
+      + `&drawCount=1&searchKey=&publicationId=0&doubles=${cat.doubles}&pageKey=15`);
+    const got = rowsOf(r.json);
+    if (!got.length) {
+      if (page === 1) {
+        console.log(`  ${cat.code}: rankId ${rankId} came back empty (HTTP ${r.status})`);
+      }
+      break;
+    }
+    rows.push(...got);
+    if (rows.length >= want || got.length < 15) break;
   }
-  const out = [];
-  for (const row of rows.slice(0, FIELD_SIZE)) {
-    const players = [
-      personOf(row.player1_model, row, 1),
-      personOf(row.player2_model, row, 2),
-    ].filter(Boolean);
-    if (!players.length) continue;
-    out.push({
-      rank: Number(row.rank) || out.length + 1,
-      points: Number(row.points != null ? row.points : row.total_points) || null,
-      tournaments: Number(row.tournament_cnt != null ? row.tournament_cnt
-        : row.tournaments_count) || null,
-      players,
-    });
+  return rows.slice(0, want).map((row, i) => entryOf(row, i + 1)).filter(Boolean);
+}
+
+/**
+ * The reigning World Champions of one discipline, off this project's own
+ * committed podium files.
+ *
+ * ⚠️⚠️ **Read from `data/podium-<year>.json` and not from a press release.** The
+ * podium harvest already records every event's winner by player id, which makes
+ * the champion a fact the repository holds rather than a name typed into a tool
+ * and wrong next August. `tier` 20 is shared by the Olympics and the World
+ * Championships, so the name is tested too.
+ *
+ * ⚠️ **“Reigning” means the most recent, which is not always this season.** An
+ * Olympic year has no individual World Championships — 2024 and 2028 — so this
+ * walks back until it finds one. The 2026 champion is 2026's.
+ */
+const WORLDS = /\bworld\s+championships\b/i;
+const NOT_WORLDS = /junior|senior|para|masters|team/i;
+
+function championsOf(code) {
+  for (let year = SEASON; year >= 2007; year--) {
+    const f = path.join(ROOT, 'data', `podium-${year}.json`);
+    if (!fs.existsSync(f)) continue;
+    let j = null;
+    try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { continue; }
+    const hit = (j.events || []).find(e => String(e.tier) === '20'
+      && WORLDS.test(String(e.name || '')) && !NOT_WORLDS.test(String(e.name || '')));
+    if (!hit) continue;
+    const w = ((hit.draws || {})[code] || {}).w;
+    if (w == null) continue;
+    const ids = (Array.isArray(w) ? w : [w]).map(String);
+    const named = ids
+      .map(id => ((j.players || {})[id] || {}).n || `Player ${id}`)
+      .join(' / ');
+    return { ids, name: named, event: hit.name, year };
   }
-  return out;
+  return null;
 }
 
 /* ⚠️ Every tournament page on BWF shares one prefix and the rest is the slug.
@@ -343,13 +415,52 @@ if (NEAR > 0) {
 
 const event = await eventOf();
 
+/* How deep the standings are read. The cap can send the line as far as #14 in
+   the worst case (six removed), and a champion can be deeper still; 45 is three
+   of BWF's fifteen-row pages and has always been enough. */
+const STANDINGS_DEPTH = 45;
+
 for (const cat of want) {
   console.log(`\n=== ${cat.label} ===`);
-  const field = await fieldOf(cat);
+  const standings = await tableOf(cat, 9, cat.race, STANDINGS_DEPTH);
+  if (!standings.length) continue;
+
+  /* The reigning champions, and where they stand in the *World* Rankings —
+     which is the ranking clause 7.9's condition names, not the race. */
+  const champ = championsOf(cat.code);
+  let guaranteed = [];
+  if (champ) {
+    const world = await tableOf(cat, 2, cat.world, FINALS_WORLD_RANK_DEPTH);
+    const at = world.find(r => r.ids.length === champ.ids.length
+      && champ.ids.every(id => r.ids.includes(id)));
+    champ.worldRank = at ? at.rank : null;
+    guaranteed = [{ ids: champ.ids, worldRank: champ.worldRank, why: 'world champion' }];
+    console.log(`  reigning world champion: ${champ.name}`
+      + ` (${champ.event}) — World Ranking `
+      + (champ.worldRank ? `#${champ.worldRank}` : `outside the top ${FINALS_WORLD_RANK_DEPTH}`));
+  } else {
+    console.log('  no reigning world champion found in the podium files');
+  }
+
+  const picked = finalsField(standings, { size: FIELD_SIZE, guaranteed });
+  const field = picked.field;
   if (!field.length) continue;
+
   for (const c of field) {
     console.log(`  ${String(c.rank).padStart(2)}  ${String(c.points ?? '?').padStart(7)}  `
-      + c.players.map(p => p.n).join(' / '));
+      + c.players.map(p => p.n).join(' / ')
+      + (c.seat === 'champion' ? '   ← invited as reigning world champion' : ''));
+  }
+  for (const c of picked.out) {
+    console.log(`  ${String(c.rank).padStart(2)}  ${String(c.points ?? '?').padStart(7)}  `
+      + c.players.map(p => p.n).join(' / ')
+      + (c.why === 'cap'
+        ? `   ← out: ${c.member} already has ${FINALS_PER_MEMBER}`
+        : '   ← out: below the line once the champion was seated'));
+  }
+  for (const g of picked.refused) {
+    console.log(`  the reigning champion is outside the top`
+      + ` ${FINALS_WORLD_RANK_DEPTH} of the World Rankings, so no invitation`);
   }
 
   for (const c of field) for (const p of c.players) await profileOf(p);
@@ -390,7 +501,32 @@ for (const cat of want) {
        page prints it. */
     provisional: !(event && event.drawn),
     event,
-    competitors: field,
+    /* ⚠️ How the eight were chosen, so the page can say it rather than assert
+       it. `seat` is on each competitor; this is the rule and its casualties. */
+    rule: {
+      perMember: FINALS_PER_MEMBER,
+      size: FIELD_SIZE,
+      worldRankDepth: FINALS_WORLD_RANK_DEPTH,
+      champion: champ
+        ? { ids: champ.ids, n: champ.name, event: champ.event, year: champ.year,
+          worldRank: champ.worldRank == null ? null : champ.worldRank }
+        : null,
+      /* Who a reader of the race table would look for and not find. Names and
+         ranks only — this is a footnote, not a second field. */
+      out: picked.out.map(c => ({
+        rank: c.rank,
+        why: c.why,
+        n: c.players.map(x => x.n).join(' / '),
+        c: c.member,
+      })),
+    },
+    competitors: field.map(c => ({
+      rank: c.rank,
+      seat: c.seat,
+      points: c.points,
+      tournaments: c.tournaments,
+      players: c.players,
+    })),
   }));
   const kb = (fs.statSync(out).size / 1024).toFixed(0);
   console.log(`  wrote data/finals-${SEASON}-${cat.code}.json  (${kb} KB)`);

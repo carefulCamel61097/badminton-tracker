@@ -169,11 +169,18 @@ coming is worth more than a chip that is not there.
 
 **Seasons** is the Seasons page's own strip, one card per competitor, filtered to the
 discipline on screen. **Record** is the same competitors as a table: tournaments played, then
-1st, 2nd, SF and QF, then matches won, matches lost, the total, the rate, and the team ties
-kept apart. **Click any column to sort by it** — a first click on a number puts the biggest at
-the top, because somebody who clicks *Win rate* wants to see who is top; a second click flips
-it. The column in force travels in the link, so `#pg=finals&fm=record&fo=rate.desc` is a link
-to the eight in order of win rate.
+1st, 2nd, SF and QF, then matches won, matches lost, the total, the rate, the team ties kept
+apart, and everything added up. **Click any column to sort by it** — a first click on a number
+puts the biggest at the top, because somebody who clicks *Win rate* wants to see who is top; a
+second click flips it. Every column carries a caret, dim until it is the one in force, because
+a control a reader cannot see is not a control. The column in force travels in the link, so
+`#pg=finals&fm=record&fo=rate.desc` is a link to the eight in order of win rate.
+
+⚠️ **Team** is the matches in team ties, which carry no placing of their own, and **Total** is
+those and the discipline added up. The reader asked for both and was right to: AN Se Young’s
+2026 is 60–1 in the women’s singles and 11–0 in ties, and the figure people repeat is
+**71–1**. The rate stays on the discipline alone, so its denominator is the one the tournament
+columns beside it describe.
 
 A third chip row says **how far back** — this season, the last three, or the whole career.
 This season by default: eight competitors with twenty seasons each is a hundred and sixty
@@ -181,10 +188,63 @@ strips, which is not a page, and the season being concluded is what the Finals i
 
 ### The race is not the field
 
-⚠️⚠️ Until BWF publishes the draw, the eight are the top of the **HSBC Race to Finals**
-(`rankId: 9`), not the field. The top eight qualify, but withdrawals move the line and the
-groups are not out. The page says **Provisional** and dates the standing it is showing; the
-next harvest clears the flag by itself once `vue-tournament-draws` answers for the event.
+⚠️⚠️ **The top eight of the race is not the field, and the reader found it before the code
+did.** On 30 Nov 2026 the mixed doubles page showed *four Chinese pairs*, which cannot happen:
+*“the teams that go to the World Cup finals are not just the top 8. They are also based on that
+there are only 2 teams per country allowed, and also that the world champion or Olympic
+champion in a different year is automatically included.”*
+
+Clause 7.9 of the HSBC BWF World Tour Finals 2026 prospectus, verbatim:
+
+> The top 8 Men’s Singles, 8 Women’s Singles, 8 Men’s Doubles, 8 Women’s Doubles and 8 Mixed
+> Doubles in the HSBC Race to Finals ranking will be invited to compete in the HSBC BWF World
+> Tour Finals Hangzhou 2026 where only **a maximum of 2 players/pairs per Member** is eligible
+> to participate in the Finals.
+>
+> BWF will grant an invitation to **reigning World Champions**, if they do not qualify as of
+> right and are **in the top 20 of the World Rankings** on the date of invitation.
+
+So the field is the race *filtered*, and `finalsField` applies it in this order: **a reigning
+world champion holds a place first**, then the race in rank order, skipping anybody whose
+Member already holds two, stopping at eight.
+
+⚠️⚠️ **The order matters, and the men’s singles is the proof.** Alex LANIER is the 2026 world
+champion at race #16; France also holds race #1 (Christo POPOV) and race #8 (Toma Junior
+POPOV). Seating the champion first gives France Lanier and Christo Popov, which is what BWF
+published. Running the race first would have filled France with the two POPOVs and left out a
+champion who is guaranteed a place.
+
+⚠️ **Validated against BWF’s own published forty**, not against this project’s idea of them.
+BWF’s *“HSBC Race to Finals complete”* of 24 Nov 2026 names every qualifier, and the rule
+reproduces all five disciplines exactly:
+
+| | what the rule does | |
+|---|---|---|
+| MS | Toma Junior POPOV (#8) out to the cap, Alex LANIER (#16) in by invitation | France holds 2 |
+| WS | Nozomi OKUHARA (#7) out as Japan’s third, Pornpawee CHOCHUWONG (#9) in | Japan holds 2 |
+| MD | nothing — the top eight was already the field | |
+| WD | Lauren LAM / Allison Quynh LEE (#8) below the line, BAEK Ha Na / LEE So Hee in from **#23** | world champions |
+| XD | GUO Xin Wa / CHEN Fang Hui (#4) and CHENG Xing / ZHANG Chi (#6) out to the cap, #9 and #10 in | China holds 2 |
+
+The page says the rule in its note, marks an invited champion with a **†** on the race rank,
+and names everybody the rule removed under the body — somebody who knows the race table will
+look for the names missing from this one.
+
+⚠️ **BWF publishes no qualification flag.** The race table has a `qual` column and it was
+`null` on every row of all five disciplines on 30 Nov 2026, so there is nothing to read. The
+reigning champions are read from this repository’s own `data/podium-<year>.json`, which
+already records every event’s winner by player id; *reigning* means the most recent, because
+an Olympic year has no individual World Championships.
+
+⚠️ The **Olympic** champion is deliberately not in this. The 2026 prospectus grants the
+invitation to reigning World Champions and says nothing about Olympic ones. `opts.guaranteed`
+is a list precisely so an edition whose regulations differ needs one more entry rather than a
+different function.
+
+⚠️ The field is still **provisional** until BWF draws the groups: withdrawals move the line.
+The page says so and dates the standing it is showing; the next harvest clears the flag by
+itself once `vue-tournament-draws` answers for the event. `tools/probe-qualify.mjs` is how all
+of the above was measured.
 
 ### A pair is not either half of it
 

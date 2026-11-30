@@ -5526,6 +5526,187 @@ export function eloAdmits(flags, { juniors = true, team = true } = {}) {
 /** The field. BWF has never drawn more than eight per discipline. */
 export const FINALS_FIELD = 8;
 
+/**
+ * At most this many players or pairs per Member Association, per discipline.
+ *
+ * ⚠️⚠️ **This is why the top eight of the race is not the field, and the reader
+ * found it before the code did.** On 30 Nov 2026 the mixed doubles page showed
+ * **four Chinese pairs**, which cannot happen: *"the teams that go to the World
+ * Cup finals are not just the top 8. They are also based on that there are only
+ * 2 teams per country allowed, and also that the world champion or Olympic
+ * champion in a different year is automatically included."*
+ *
+ * The 2026 prospectus, clause 7.9, verbatim:
+ *
+ *   “The top 8 Men’s Singles, 8 Women’s Singles, 8 Men’s Doubles, 8 Women’s
+ *   Doubles and 8 Mixed Doubles in the HSBC Race to Finals ranking will be
+ *   invited to compete in the HSBC BWF World Tour Finals Hangzhou 2026 where
+ *   only a maximum of 2 players/pairs per Member is eligible to participate in
+ *   the Finals.
+ *
+ *   BWF will grant an invitation to reigning World Champions, if they do not
+ *   qualify as of right and are in the top 20 of the World Rankings on the date
+ *   of invitation.”
+ */
+export const FINALS_PER_MEMBER = 2;
+
+/**
+ * How far down the **World Rankings** a reigning champion may be and still be
+ * invited.
+ *
+ * ⚠️ Note which ranking. The field comes off the HSBC Race to Finals
+ * (`rankId: 9`) and this condition comes off the World Rankings (`rankId: 2`) —
+ * two different tables with two different category ids, and reading the race
+ * for both would have let in a champion the clause excludes.
+ */
+export const FINALS_WORLD_RANK_DEPTH = 20;
+
+/* Two standings rows, or a row and a set of player ids, are the same competitor
+   when they are the same people — not merely overlapping, because a doubles
+   player who changed partner mid-season appears in the table twice. */
+const sameCompetitor = (row, ids) => {
+  const have = ((row && row.ids) || []).map(String);
+  const want = (ids || []).map(String);
+  return want.length > 0 && want.length === have.length
+    && want.every(id => have.includes(id));
+};
+
+/**
+ * Which eight actually qualify, out of a race standings table read deeper than
+ * eight.
+ *
+ * The rule, in the order it has to be applied:
+ *
+ *   1. **A reigning World Champion holds a place first**, if they are inside
+ *      the top `FINALS_WORLD_RANK_DEPTH` of the World Rankings.
+ *   2. **Then the race, in rank order**, skipping anybody whose Member already
+ *      holds `FINALS_PER_MEMBER` places — the champion's place included.
+ *   3. **Stop at eight.** Everyone below the line is simply not in it.
+ *
+ * ⚠️⚠️ **Step 1 has to come first, and the men’s singles is the proof.** Alex
+ * LANIER is the 2026 world champion, race #16; France also holds race #1
+ * (Christo POPOV) and race #8 (Toma Junior POPOV). Seating the champion first
+ * gives France Lanier and Christo Popov, which is what BWF published. Running
+ * the race first would have filled France with the two POPOVs and left the
+ * champion — who is guaranteed a place — outside. The two readings agree
+ * everywhere else: where a Member is over-full the lowest-ranked of them drops
+ * either way.
+ *
+ * ⚠️ **Validated against BWF’s own published field**, not against this
+ * project’s idea of it. BWF’s “HSBC Race to Finals complete” of 24 Nov 2026
+ * names all forty qualifiers, and this reproduces all five disciplines exactly:
+ * men’s singles loses Toma Junior POPOV to the cap and gains Lanier by
+ * invitation; women’s singles loses Nozomi OKUHARA as Japan’s third and gains
+ * Pornpawee CHOCHUWONG; women’s doubles loses Lauren LAM / Allison Quynh LEE
+ * below the line and gains the champions BAEK Ha Na / LEE So Hee from race #23;
+ * mixed doubles loses two of China’s four and gains the Thai and the second
+ * Japanese pair; men’s doubles was right already.
+ *
+ * ⚠️ **BWF publishes no qualification flag.** The race table carries a `qual`
+ * column and it was `null` on every row of all five disciplines on 30 Nov 2026,
+ * so there is nothing to read and the rule has to be applied. The tournament’s
+ * own draw, which would settle it outright, was still unpublished.
+ *
+ * ⚠️ The Olympic champion is **not** in this: the 2026 prospectus grants the
+ * invitation to reigning World Champions and says nothing about Olympic ones,
+ * and an Olympic year has no World Championships. `opts.guaranteed` is a list
+ * precisely so that an edition whose regulations differ needs one more entry
+ * rather than a different function.
+ *
+ * @param {Array} rows  the race standings, each `{rank, member, ids, ...}`,
+ *   read deeper than `size` — every competitor the cap removes pulls one more
+ *   up, and a champion can be as deep as #23.
+ * @param {object} [opts]
+ * @param {number} [opts.size]  places to fill; `FINALS_FIELD`.
+ * @param {number} [opts.perMember]  the cap; `FINALS_PER_MEMBER`.
+ * @param {number} [opts.worldRankDepth]  the invitation's condition.
+ * @param {Array} [opts.guaranteed]  `[{ids, worldRank, why}]` — the reigning
+ *   champions, with where they stand in the **World** Rankings.
+ * @returns {{field: Array, out: Array, invited: Array, refused: Array,
+ *   size: number, perMember: number}}
+ */
+export function finalsField(rows, opts = {}) {
+  const size = opts.size == null ? FINALS_FIELD : opts.size;
+  const perMember = opts.perMember == null ? FINALS_PER_MEMBER : opts.perMember;
+  const depth = opts.worldRankDepth == null
+    ? FINALS_WORLD_RANK_DEPTH : opts.worldRankDepth;
+
+  const list = (rows || []).filter(Boolean).slice()
+    .sort((a, b) => (Number(a.rank) || 0) - (Number(b.rank) || 0));
+  /* The Member, as a key. ⚠️ By name and not by flag file: BWF’s flag names
+     include `india_1`, and “China” and “Chinese Taipei” are two Members whose
+     names share a prefix — truncate either and the cap starts counting a
+     Taipei pair against China. */
+  const member = r => String((r && r.member) || '').trim().toLowerCase() || '?';
+
+  const wanted = (opts.guaranteed || []).filter(g => g && (g.ids || []).length);
+  const guaranteed = wanted.filter(g =>
+    Number(g.worldRank) > 0 && Number(g.worldRank) <= depth);
+  const refused = wanted.filter(g => !guaranteed.includes(g));
+
+  /* One pass of the rule. `seeds` are the places held before the race is read,
+     which is what makes the whole thing one function run twice: once with no
+     seeds, to learn who would have qualified on the race alone, and once for
+     real. The difference between the two is exactly the clause’s “if they do
+     not qualify as of right”. */
+  const walk = seeds => {
+    const held = new Map();
+    const chosen = [];
+    const full = [];
+    const take = row => {
+      chosen.push(row);
+      held.set(member(row), (held.get(member(row)) || 0) + 1);
+    };
+    for (const g of seeds) {
+      if (chosen.length >= size) break;
+      const row = list.find(r => sameCompetitor(r, g.ids));
+      if (!row || chosen.some(c => sameCompetitor(c, g.ids))) continue;
+      take(row);
+    }
+    for (const row of list) {
+      if (chosen.length >= size) break;
+      if (chosen.some(c => sameCompetitor(c, row.ids))) continue;
+      if ((held.get(member(row)) || 0) >= perMember) { full.push(row); continue; }
+      take(row);
+    }
+    return { chosen, held };
+  };
+
+  const race = walk([]).chosen;        // the field the race alone would give
+  const real = walk(guaranteed);
+
+  /* ⚠️ The seat is decided by the difference between the two passes rather than
+     by which loop put somebody in: AN Se Young is the reigning world champion
+     *and* race #2, and calling her an invitee would be wrong. */
+  const field = real.chosen
+    .map(row => ({
+      ...row,
+      seat: race.some(r => sameCompetitor(r, row.ids)) ? 'race' : 'champion',
+    }))
+    .sort((a, b) => (Number(a.rank) || 0) - (Number(b.rank) || 0));
+
+  /* Who a reader of the race table would expect to see and will not. Only the
+     plain top `size` — nobody wonders where race #19 went.
+     ⚠️ The reason is read off the finished field, so it is a fact about the
+     answer rather than a note about the order the loops ran in: a Member that
+     ended up with its two full is the cap, and anything else is the line. */
+  const outside = [];
+  for (const row of list.slice(0, size)) {
+    if (field.some(c => sameCompetitor(c, row.ids))) continue;
+    const fullHouse = field.filter(c => member(c) === member(row)).length >= perMember;
+    outside.push({ ...row, why: fullHouse ? 'cap' : 'line' });
+  }
+
+  return {
+    size,
+    perMember,
+    field,
+    out: outside,
+    invited: field.filter(c => c.seat === 'champion'),
+    refused,
+  };
+}
+
 /* The same prefix `harvest-finals.mjs` strips. A url that does not start with
    it was stored whole, which is what BWF's per-event subdomains do. */
 const FINALS_URL_PREFIX = 'https://bwfbadminton.com/';
@@ -5719,6 +5900,7 @@ export function finalsRecord(tournaments, kind, opts = {}) {
     wins: 0, losses: 0, matches: 0, rate: null,
     countedWins: 0, countedLosses: 0, unplayed: 0,
     teamWins: 0, teamLosses: 0, ties: 0,
+    totalWins: 0, totalLosses: 0, totalMatches: 0, totalRate: null,
     games: 0, first: null, last: null,
   };
   /* ⚠⚠ **A team tie is not a tournament here, but its matches are matches.**
@@ -5755,15 +5937,12 @@ export function finalsRecord(tournaments, kind, opts = {}) {
     if (info.tier === 'soon') { r.entered++; continue; }
     r.played++;
 
-    const mw = Number(d.win) || 0;
-    const ml = Number(d.lose) || 0;
-    const gw = Number(d.games && d.games.win) || 0;
-    const gl = Number(d.games && d.games.lose) || 0;
-    r.countedWins += mw;
-    r.countedLosses += ml;
-    r.games += gw + gl;
-    r.wins += Math.min(mw, Math.floor(gw / 2));
-    r.losses += Math.min(ml, Math.floor(gl / 2));
+    const m = drawMatches(d);
+    r.countedWins += m.countedWins;
+    r.countedLosses += m.countedLosses;
+    r.games += m.games;
+    r.wins += m.wins;
+    r.losses += m.losses;
 
     if (info.tier === 'w') r.titles++;
     else if (info.tier === 'f') r.finals++;
@@ -5788,7 +5967,66 @@ export function finalsRecord(tournaments, kind, opts = {}) {
   // Null rather than 0 where nothing has been played: "no matches" and "lost
   // every match" are different statements and must not print the same.
   r.rate = r.matches ? r.wins / r.matches : null;
+
+  /* ⚠️⚠️ **Everything added up, because the kept-apart halves are not what
+     anybody says out loud.** The reader, on seeing the two columns: *"I think
+     it's also interesting to add a column with the total wins and losses. So
+     including team."* AN Se Young's 2026 is 60–1 in the women's singles and
+     11–0 in team ties, and the number being quoted is 71–1 — which is
+     this. The split stays beside it: a denominator a reader cannot take apart
+     is a denominator they cannot check. */
+  r.totalWins = r.wins + r.teamWins;
+  r.totalLosses = r.losses + r.teamLosses;
+  r.totalMatches = r.totalWins + r.totalLosses;
+  r.totalRate = r.totalMatches ? r.totalWins / r.totalMatches : null;
   return r;
+}
+
+/**
+ * One draw's **matches**, told apart from the **rounds** BWF counted.
+ *
+ * ⚠️⚠️ **The games rule, in the one place that owns it.** `match_win` and
+ * `match_lose` count rounds: a bye is a round the draw seeded a player past,
+ * and a walkover is a round the opponent withdrew from before a shuttle was
+ * hit. Neither was played and neither produced a game, and every match that was
+ * played gave its winner two — a badminton match is the best of three and
+ * there is no other way to win one. So the games say which rounds were matches
+ * and the counters cannot.
+ *
+ * ⚠️ **`unplayedLosses` is the one the strip draws.** A square labelled R16 on
+ * a career of titles reads as "lost in the round of 16", and where that round
+ * was a walkover it is a sentence the data does not support. `finalsRecord`
+ * uses this to count; `square` uses it to put an asterisk on the square and say
+ * so in the tooltip.
+ *
+ * ⚠️ **No fallback here**, deliberately. A draw with no game totals at all is
+ * either a walkover-only entry — genuinely no games, and the case this whole
+ * rule exists to see — or a file harvested before the games were kept, and
+ * nothing at the level of a single draw can tell those apart. Whoever is
+ * summing decides: `finalsRecord` asks the question once per career, which is
+ * the smallest scope where the answer is knowable.
+ *
+ * @param {object} draw  a parsed draw entry, in `parseSeason`'s shape
+ * @returns {{wins: number, losses: number, countedWins: number,
+ *   countedLosses: number, unplayedWins: number, unplayedLosses: number,
+ *   games: number}}
+ */
+export function drawMatches(draw) {
+  const mw = Number(draw && draw.win) || 0;
+  const ml = Number(draw && draw.lose) || 0;
+  const gw = Number(draw && draw.games && draw.games.win) || 0;
+  const gl = Number(draw && draw.games && draw.games.lose) || 0;
+  const wins = Math.min(mw, Math.floor(gw / 2));
+  const losses = Math.min(ml, Math.floor(gl / 2));
+  return {
+    wins,
+    losses,
+    countedWins: mw,
+    countedLosses: ml,
+    games: gw + gl,
+    unplayedWins: mw - wins,
+    unplayedLosses: ml - losses,
+  };
 }
 
 /**
