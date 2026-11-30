@@ -210,9 +210,15 @@ const shortUrl = u => {
  * One tournament, reduced to what a view reads.
  *
  * Dropped: `level`, `team` and `short`, which are functions of `cat` and `name`
- * and are recomputed on the way in; `location`, `code` and `slug`, which no
- * view on this page shows; and the per-draw game and point totals, which
- * nothing reads yet.
+ * and are recomputed on the way in; and `location`, `code` and `slug`, which no
+ * view on this page shows.
+ *
+ * ⚠⚠ **The game and point totals are kept, and they are what makes the match
+ * record honest.** `match_win` counts a round nobody played — a bye, or a
+ * walkover — and there is nothing in the match counters to say so. The games
+ * say it plainly: AN Se Young's 2026 Japan Open reads `M 1-1` and `G 2-0`,
+ * because her R32 win was 21-6 21-9 and the R16 she is recorded as losing was a
+ * walkover she never played. See `finalsRecord`.
  */
 const trimTmt = t => {
   const o = { i: t.tournamentId, n: t.name, c: t.cat, s: t.start };
@@ -221,6 +227,10 @@ const trimTmt = t => {
   if (u) o.u = u;
   o.d = (t.draws || []).map(d => {
     const e = { n: d.name, p: d.position, w: d.win, l: d.lose };
+    const g = d.games || {};
+    if (g.win || g.lose) { e.gw = g.win || 0; e.gl = g.lose || 0; }
+    const pt = d.points || {};
+    if (pt.player || pt.opponent) { e.pp = pt.player || 0; e.po = pt.opponent || 0; }
     // The raw draw name only differs where it carries something the canonical
     // code drops — "BS U19", "Men's Singles", the bare "Singles" of a team tie
     // — and that difference is what the junior and team tests read.

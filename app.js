@@ -3559,11 +3559,48 @@ const FIN_WHO = [
   { key: 'each', label: 'Players', hint: 'each player’s own career, whoever they played with' },
 ];
 
+/* The Record table's columns, in order, and what a click on each one sorts by.
+   ⚠️ `down` is the direction a *first* click takes: a reader who clicks "Win
+   rate" wants the best at the top, and one who clicks the rank wants the
+   qualifier at the top. The second click flips it, as it does everywhere. */
+const FIN_COLS = [
+  { key: 'rank', label: '#', num: true, down: false,
+    why: 'where they stand in the HSBC Race to Finals' },
+  { key: 'who', label: 'Competitor', num: false, down: false,
+    why: 'sorted by name' },
+  { key: 'played', label: 'Played', num: true, down: true,
+    why: 'tournaments entered in this discipline, team ties and junior events aside' },
+  { key: 'titles', label: '1st', num: true, down: true, why: 'titles' },
+  { key: 'finals', label: '2nd', num: true, down: true, why: 'lost finals' },
+  { key: 'semis', label: 'SF', num: true, down: true,
+    why: 'semi-finals – both losing semi-finalists record 3rd, so there is no 4th' },
+  { key: 'quarters', label: 'QF', num: true, down: true, why: 'quarter-finals' },
+  { key: 'wins', label: 'Won', num: true, down: true,
+    why: 'matches won – counted from the games, so byes and walkovers are not in it' },
+  { key: 'losses', label: 'Lost', num: true, down: true, why: 'matches lost' },
+  { key: 'matches', label: 'Matches', num: true, down: true,
+    why: 'the denominator of the rate beside it' },
+  { key: 'rate', label: 'Win rate', num: true, down: true,
+    why: 'won \u00f7 played, with both numbers beside it' },
+  /* \u26a0\ufe0f\u26a0\ufe0f **Kept apart, not added in.** A Thomas, Uber or Asian Games tie carries
+     no individual placing, so it can never be a tournament played or a title \u2014
+     but its matches are matches, and they are the whole difference between the
+     figure in this table and the one people quote. AN Se Young's 2026 is 60-1
+     in the women's singles and 11-0 in ties; the number being repeated is 71-1.
+     Sorted on the wins, because a column holding two numbers has to sort on one. */
+  { key: 'teamWins', label: 'Team', num: true, down: true,
+    why: 'matches won and lost in team ties, which carry no placing of their own' },
+];
+
+const finCol = key => FIN_COLS.find(c => c.key === key) || FIN_COLS[0];
+
 const fin = {
   kind: 'MS',
   mode: 'seasons',
   scope: FINALS_SCOPE_DEFAULT,
   who: 'pair',
+  sort: 'rank',
+  dir: 'asc',
   files: {},          // discipline -> the revived file
   loading: {},
   errors: {},
@@ -3680,8 +3717,29 @@ function finRecordLine(r) {
     `${r.quarters} quarter${r.quarters === 1 ? '' : 's'}`,
     `${r.wins}–${r.losses} matches (${finPct(r)})`,
   ];
+  if (r.ties) bits.push(`${r.teamWins}–${r.teamLosses} in team ties`);
   if (r.entered) bits.push(`${r.entered} to come`);
-  return `<p class="finrec">${esc(bits.join(' · '))}</p>`;
+  return `<p class="finrec" title="${esc(finWhyRecord(r))}">`
+    + `${esc(bits.join(' · '))}</p>`;
+}
+
+/**
+ * What was taken off BWF's own number, and why, wherever anything was.
+ *
+ * ⚠️ On the line itself rather than in the page's footnotes, because this is
+ * the one figure on the card that does not match what BWF's website says – and
+ * a reader who checks will check this number first.
+ */
+function finWhyRecord(r) {
+  if (!r.unplayed) {
+    return `${r.wins} of ${r.matches} matches won.`
+      + ' Counted from the games, which is the same as BWF\u2019s own total here.';
+  }
+  return `${r.wins} of ${r.matches} matches won.`
+    + ` BWF\u2019s own counters say ${r.countedWins}${'–'}${r.countedLosses},`
+    + ` which includes ${r.unplayed} round${r.unplayed === 1 ? '' : 's'} nobody`
+    + ' played: a bye, or a walkover. Neither produces a game, so neither is'
+    + ' counted here.';
 }
 
 /**
@@ -3736,52 +3794,93 @@ function finPairNote(c) {
     + ' below them.')}</p>`;
 }
 
-/** Every competitor, as one table. */
-function finRecordTable(file) {
-  /* ⚠️⚠️ **"Won" is BWF's counter, and a bye is in it.** Checked on
-     30 Nov 2026 against `tournaments/day-matches` — a different endpoint, which
-     hands over the matches themselves rather than a total: across all sixty-four
-     careers this season the two agree exactly except for **94 wins**, every one
-     of them a round the player was seeded past. Losses agree everywhere. See
-     `tools/check-finals.mjs`, which is how that was measured and how it stays
-     measurable. The header says so on hover rather than silently. */
-  const head = [
-    ['#', 'where they stand in the HSBC Race to Finals'],
-    ['Competitor', ''],
-    ['Played', 'tournaments entered in this discipline, team ties and junior events aside'],
-    ['1st', 'titles'],
-    ['2nd', 'lost finals'],
-    ['SF', 'semi-finals — both losing semi-finalists record 3rd, so there is no 4th'],
-    ['QF', 'quarter-finals'],
-    ['Won', 'matches won, as BWF counts them — a bye counts as a win'],
-    ['Lost', 'matches lost'],
-    ['Matches', 'the denominator of the rate beside it'],
-    ['Win rate', 'won ÷ played, with both numbers beside it'],
-  ];
-  const rows = [];
+/** Every competitor's row, as numbers, before anything is sorted or drawn. */
+function finTableRows(file) {
+  const out = [];
   for (const c of file.competitors) {
     for (const set of finSets(c)) {
-      const r = finRecordOf(set.seasons);
-      const who = set.pair ? set.pair.map(p => p.n).join(' / ') : set.player.n;
-      rows.push('<tr>'
-        + `<td class="num">${esc(String(c.rank))}</td>`
-        + `<td class="fwho">${esc(who)}</td>`
-        + `<td class="num">${r.played}</td>`
-        + `<td class="num strong">${r.titles}</td>`
-        + `<td class="num">${r.finals}</td>`
-        + `<td class="num">${r.semis}</td>`
-        + `<td class="num">${r.quarters}</td>`
-        + `<td class="num">${r.wins}</td>`
-        + `<td class="num">${r.losses}</td>`
-        + `<td class="num">${r.matches}</td>`
-        + `<td class="num strong" title="${esc(`${r.wins} of ${r.matches}`)}">`
-        + `${esc(finPct(r))}</td></tr>`);
+      out.push({
+        rank: c.rank,
+        who: set.pair ? set.pair.map(p => p.n).join(' / ') : set.player.n,
+        pair: !!set.pair,
+        ...finRecordOf(set.seasons),
+      });
     }
   }
-  return '<table class="fintab"><thead><tr>'
-    + head.map(([h, why], i) => `<th${i > 1 ? ' class="num"' : ''}`
-      + (why ? ` title="${esc(why)}"` : '') + `>${esc(h)}</th>`).join('')
-    + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+  return out;
+}
+
+/**
+ * The rows in the order the header says they are in.
+ *
+ * ⚠️⚠️ **The rank is the tie-break, always.** Sorting eight competitors by
+ * titles puts several on the same number, and a table that reshuffled those
+ * between renders would look like it was changing its mind. The race order is
+ * the one the reader already has in their head.
+ *
+ * ⚠️ A null rate – nothing played in this scope – goes last whichever way the
+ * column is pointing. "No matches" is not a low win rate and must not sort as
+ * one.
+ */
+function finSorted(rows) {
+  const col = finCol(fin.sort);
+  const sign = fin.dir === 'desc' ? -1 : 1;
+  return rows.slice().sort((a, b) => {
+    const x = a[col.key];
+    const y = b[col.key];
+    if (x == null && y == null) return a.rank - b.rank;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    const by = col.num ? x - y : String(x).localeCompare(String(y));
+    return (by * sign) || (a.rank - b.rank);
+  });
+}
+
+/** Every competitor, as one table. */
+function finRecordTable(file) {
+  const rows = finSorted(finTableRows(file));
+
+  const cell = (r, col) => {
+    if (col.key === 'who') return `<td class="fwho">${esc(r.who)}</td>`;
+    if (col.key === 'rate') {
+      return `<td class="num strong" title="${esc(finWhyRecord(r))}">`
+        + `${esc(finPct(r))}</td>`;
+    }
+    if (col.key === 'teamWins') {
+      return `<td class="num dim" title="${esc('matches in team ties, counted'
+        + ' the same way and kept out of the rate beside them')}">`
+        + `${r.ties ? `${r.teamWins}–${r.teamLosses}` : ''}</td>`;
+    }
+    const strong = col.key === 'titles' ? ' strong' : '';
+    const tip = (col.key === 'wins' || col.key === 'losses' || col.key === 'matches')
+      && r.unplayed ? ` title="${esc(finWhyRecord(r))}"` : '';
+    return `<td class="num${strong}"${tip}>${r[col.key]}</td>`;
+  };
+
+  const head = FIN_COLS.map(col => {
+    const on = col.key === fin.sort;
+    /* ⚠️ A caret on **every** sortable column, dimmed where it is not the one
+       in force. A control a reader cannot see is not a control, and a header
+       that grew an arrow only once it had been clicked would never be clicked. */
+    const caret = on && fin.dir === 'asc' ? '\u25b4' : '\u25be';
+    return `<th${col.num ? ' class="num"' : ''} data-fsort="${col.key}"`
+      + ` aria-sort="${on ? (fin.dir === 'desc' ? 'descending' : 'ascending') : 'none'}"`
+      + ' tabindex="0" role="button"'
+      + ` title="${esc(col.why + ' – click to sort')}">`
+      + `${esc(col.label)}<span class="caret${on ? ' on' : ''}">${caret}</span></th>`;
+  }).join('');
+
+  const off = rows.reduce((n, r) => n + r.unplayed, 0);
+  const foot = off
+    ? `<p class="note">BWF\u2019s own counters hold ${off} more`
+      + ` round${off === 1 ? '' : 's'} than these: byes, and walkovers from`
+      + ' opponents who withdrew before the match started. None of them produced'
+      + ' a game, so none of them is counted as a match here.</p>'
+    : '';
+
+  return '<table class="fintab"><thead><tr>' + head + '</tr></thead><tbody>'
+    + rows.map(r => '<tr>' + FIN_COLS.map(col => cell(r, col)).join('') + '</tr>').join('')
+    + '</tbody></table>' + foot;
 }
 
 /* ⚠️⚠️ **There is no fourth place**, and it is said on the page because the
@@ -3792,9 +3891,9 @@ function finRecordTable(file) {
 const FIN_SCOPE_WHY = {
   record: 'A semi-final is as deep as the placings go: both losing semi-finalists'
     + ' take a bronze and BWF records both as 3rd, so there is no fourth place to'
-    + ' count. Win rate is the two numbers beside it, not a third figure — and'
-    + ' those two are BWF’s own per-draw totals, in which a round a player was'
-    + ' seeded past counts as a win.',
+    + ' count. Matches are counted from the games, so a bye and a walkover —'
+    + ' neither of which produces one — are not wins or losses here, whatever'
+    + ' BWF’s own match counter says. Click a column to sort by it.',
   seasons: 'One square per tournament in this discipline, filled by how far they'
     + ' got and sized by what the event was worth — the Seasons page’s own strip.',
 };
@@ -3902,6 +4001,23 @@ function setFinScope(key) {
   writeHash();
 }
 
+/**
+ * Sort by a column, or flip the one already in force.
+ *
+ * ⚠️ A fresh column starts in the direction that column is *for* – biggest
+ * first on every number, because a reader who clicks "Win rate" wants to see
+ * who is top, and smallest first on the rank and the name, which are already in
+ * their natural order.
+ */
+function setFinSort(key) {
+  const col = FIN_COLS.find(c => c.key === key);
+  if (!col) return;
+  if (fin.sort === col.key) fin.dir = fin.dir === 'desc' ? 'asc' : 'desc';
+  else { fin.sort = col.key; fin.dir = col.down ? 'desc' : 'asc'; }
+  renderFinals();
+  writeHash();
+}
+
 function setFinWho(key) {
   if (!FIN_WHO.some(w => w.key === key) || key === fin.who) return;
   fin.who = key;
@@ -3924,6 +4040,22 @@ $('finScope').addEventListener('click', e => {
 $('finWho').addEventListener('click', e => {
   const b = e.target.closest('[data-finwho]');
   if (b) setFinWho(b.dataset.finwho);
+});
+
+/* The table is rebuilt on every sort, so the listener goes on the body rather
+   than on the headers it replaces. */
+$('finBody').addEventListener('click', e => {
+  const th = e.target.closest('[data-fsort]');
+  if (th) setFinSort(th.dataset.fsort);
+});
+/* ⚠️ A header is a `th`, not a button, so it gets the keyboard by hand – and
+   the space bar scrolls the page unless it is stopped. */
+$('finBody').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const th = e.target.closest('[data-fsort]');
+  if (!th) return;
+  e.preventDefault();
+  setFinSort(th.dataset.fsort);
 });
 
 /* The pages, one at a time. `grid.open` stays as the compare page's own flag —
@@ -5839,6 +5971,12 @@ function readHash() {
   fin.mode = FIN_MODES.some(m => m.key === h.get('fm') && !m.off) ? h.get('fm') : 'seasons';
   fin.scope = h.has('fs') ? finalsScope(h.get('fs')).key : FINALS_SCOPE_DEFAULT;
   fin.who = FIN_WHO.some(w => w.key === h.get('fw')) ? h.get('fw') : 'pair';
+  /* ⚠️ Which column the table is in order of is what a link to it is *about*
+     – "the eight by win rate" is a different thing to send than "the eight" –
+     so it travels, as one value rather than two: `fo=rate.desc`. */
+  const fo = String(h.get('fo') || '').split('.');
+  fin.sort = FIN_COLS.some(c => c.key === fo[0]) ? fo[0] : 'rank';
+  fin.dir = fo[1] === 'desc' ? 'desc' : 'asc';
   // `g=1` is what the compare page was called when it was a modal, and links
   // carrying it are still out there.
   wantPage = h.get('pg') || (h.get('g') === '1' ? 'compare' : 'seasons');
@@ -5926,6 +6064,10 @@ function writeHash() {
     // Only where it does anything: the reading is the pair's in the singles
     // whatever this says, and a link carrying it there would be noise.
     if (finDoubles() && fin.who !== 'pair') p.set('fw', fin.who);
+    // Only when it is doing something: the race order ascending is the default.
+    if (fin.mode === 'record' && !(fin.sort === 'rank' && fin.dir === 'asc')) {
+      p.set('fo', `${fin.sort}.${fin.dir}`);
+    }
   }
   // Which discipline is what the page is *about*, so it travels. The tile size
   // is a viewing preference and stays in localStorage.
@@ -6289,10 +6431,25 @@ window.BST = {
     })),
     /** The table, read back off the DOM. */
     table: () => ({
-      head: [...document.querySelectorAll('.fintab th')].map(t => t.textContent),
+      head: [...document.querySelectorAll('.fintab th')].map(t =>
+        t.textContent.replace(/[\u25be\u25b4]/g, '')),
+      /** Which column the header says it is in order of, and which way. */
+      order: [...document.querySelectorAll('.fintab th')].map(t => ({
+        key: t.dataset.fsort,
+        by: t.getAttribute('aria-sort'),
+        caret: (t.querySelector('.caret') || {}).textContent || '',
+        lit: !!t.querySelector('.caret.on'),
+      })),
       rows: [...document.querySelectorAll('.fintab tbody tr')].map(r =>
         [...r.children].map(c => c.textContent)),
+      foot: ([...document.querySelectorAll('#finBody .note')][0] || {}).textContent || '',
     }),
+    /** Sort the way a reader does: by clicking the header. */
+    sortBy: key => {
+      const th = document.querySelector(`.fintab th[data-fsort="${key}"]`);
+      if (th) th.click();
+      return { sort: fin.sort, dir: fin.dir };
+    },
     /** Each chip row as drawn: a control whose state cannot be seen is not one. */
     chips: which => [...document.querySelectorAll(`#fin${which} .seg`)].map(c => ({
       key: c.dataset.finkind || c.dataset.finmode || c.dataset.finscope || c.dataset.finwho,

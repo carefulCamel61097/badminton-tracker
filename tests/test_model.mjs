@@ -52,7 +52,8 @@ import {
   careerDraws, pairDraws,
   YEAR_GROUPS, YEAR_GROUP_DEFAULT, YEAR_GROUPS_OFF, yearGroupOf, podiumIds, podiumKey,
   settlePodiumOrder, tierBadge, podiumSeason, podiumLedger,
-  reviveFinals, reviveFinalsTmt, finalsRecord, finalsSeasons, finalsScope,
+  reviveFinals, reviveFinalsTmt, reviveFinalsCareer,
+  finalsRecord, finalsSeasons, finalsScope,
   pairSeasons, isJunior, FINALS_SCOPES, FINALS_SCOPE_DEFAULT, FINALS_FIELD,
 } from '../model.js';
 import {
@@ -5712,10 +5713,12 @@ eq('and positionInfo reads its placing', positionInfo(fn_one.draws[0].position,
 
 console.log('=== the Finals record ===');
 
-const fn_tmt = (cat, draw, pos, w, l, name = 'Some Open 2026', start = '2026-03-01') => ({
+const fn_tmt = (cat, draw, pos, w, l, name = 'Some Open 2026', start = '2026-03-01',
+  games = null) => ({
   tournamentId: Math.round(Math.random() * 1e9), name, short: name, cat,
   level: levelLabel(cat), team: isTeamEvent(cat), start, end: start,
-  draws: [{ name: draw, raw: draw, position: pos, win: w, lose: l }],
+  draws: [{ name: draw, raw: draw, position: pos, win: w, lose: l,
+    games: games || { win: w * 2, lose: l * 2 } }],
 });
 
 const fn_set = [
@@ -5728,6 +5731,9 @@ const fn_set = [
 ];
 const fn_r = finalsRecord(fn_set, 'MS', { today: '2026-11-30' });
 eq('tournaments played', fn_r.played, 5);
+/* Every match in that set was played, so the games agree with the counters and
+   nothing is taken off. */
+eq('nothing unplayed in a clean set', fn_r.unplayed, 0);
 eq('titles', fn_r.titles, 1);
 eq('lost finals', fn_r.finals, 1);
 eq('semi-finals', fn_r.semis, 1);
@@ -5835,5 +5841,92 @@ const fn_drawn = fn_flat(fn_a.seasons).filter(t =>
 const fn_rec = finalsRecord(fn_flat(fn_a.seasons), 'WD', {});
 eq('the strip draws exactly what the record counts',
   fn_drawn.length, fn_rec.played + fn_rec.entered);
+
+/* ---- a round nobody played ---- */
+
+console.log('=== the Finals record: byes and walkovers ===');
+
+/* ⚠⚠ **The reader's own catch, 30 Nov 2026**: *"I'm pretty sure people have
+   been saying that An Se Young has had about 70 wins and only one loss. So that
+   second loss is almost certainly a match where she withdrew."* It was.
+
+   Her 2026 Japan Open reads `M 1-1` and `G 2-0`: the R32 she won 21-6 21-9, and
+   an R16 she is recorded as losing that produced no games at all. BWF's own
+   `day-matches` carries that R16 with `scoreStatus: 1` and an empty score — its
+   walkover flag — on an endpoint this page never calls. The games say it
+   without asking. */
+const fn_wo = fn_tmt(24, 'WS', 'R16', 1, 1, 'DAIHATSU Japan Open 2026', '2026-07-14',
+  { win: 2, lose: 0 });
+const fn_wr = finalsRecord([fn_wo], 'WS', { today: '2026-11-30' });
+eq('the walkover is not a loss', fn_wr.losses, 0);
+eq('the match that was played is still a win', fn_wr.wins, 1);
+eq('and BWF\u2019s own counters are kept', `${fn_wr.countedWins}-${fn_wr.countedLosses}`, '1-1');
+eq('with the difference named', fn_wr.unplayed, 1);
+eq('the rate is one from one', fn_wr.rate, 1);
+eq('the tournament is still one she played', fn_wr.played, 1);
+
+/* A bye is the same shape on the other side: five rounds credited, four played.
+   AN Se Young's 2026 Malaysia Open is `M 5-0` with `G 8-1`. */
+const fn_bye = fn_tmt(23, 'WS', '1st', 5, 0, 'PETRONAS Malaysia Open 2026', '2026-01-06',
+  { win: 8, lose: 1 });
+const fn_br = finalsRecord([fn_bye], 'WS', {});
+eq('a bye is not a win', fn_br.wins, 4);
+eq('though BWF counted it', fn_br.countedWins, 5);
+eq('and the title still stands', fn_br.titles, 1);
+
+/* ⚠ A retirement is a played match and keeps its games, which is exactly the
+   line the reader drew: *before the match started*. Two games to the winner, so
+   it counts. */
+const fn_ret = fn_tmt(23, 'WS', 'R16', 0, 1, 'Some Open 2026', '2026-03-01',
+  { win: 1, lose: 2 });
+eq('a retirement is still a loss', finalsRecord([fn_ret], 'WS', {}).losses, 1);
+
+/* ⚠⚠ **A file written before the games were harvested must not read as a
+   career of nothing.** The fallback cannot be per draw — a walkover-only entry
+   genuinely has no games — so it is per career: no game anywhere against
+   matches that were certainly played means the file is too old to count this
+   way, and BWF's counters are used whole. */
+const fn_old = [
+  { ...fn_tmt(23, 'WS', '1st', 5, 0), draws: [{ name: 'WS', raw: 'WS', position: '1st', win: 5, lose: 0 }] },
+  { ...fn_tmt(24, 'WS', '2nd', 4, 1), draws: [{ name: 'WS', raw: 'WS', position: '2nd', win: 4, lose: 1 }] },
+];
+const fn_or = finalsRecord(fn_old, 'WS', {});
+eq('an old file falls back to the counters', `${fn_or.wins}-${fn_or.losses}`, '9-1');
+eq('and reports nothing taken off', fn_or.unplayed, 0);
+
+/* The same career with the games present is counted from them. */
+const fn_new = finalsRecord([fn_tmt(23, 'WS', '1st', 5, 0), fn_tmt(24, 'WS', '2nd', 4, 1)],
+  'WS', {});
+eq('a current file is counted from the games', `${fn_new.wins}-${fn_new.losses}`, '9-1');
+
+/* ---- and against the real harvested file ---- */
+
+const fn_asy = fn_read('WS').competitors
+  .flatMap(c => c.players).find(p => /AN Se Young/i.test(p.n));
+check('AN Se Young is in the field', !!fn_asy);
+if (fn_asy) {
+  const fn_rev = reviveFinalsCareer(fn_asy.seasons);
+  const fn_jp = fn_rev.flatMap(x => x.tournaments)
+    .find(t => /Japan Open 2026/.test(t.name));
+  check('her 2026 Japan Open is in the file', !!fn_jp);
+  if (fn_jp) {
+    const fn_d = fn_jp.draws.find(d => d.name === 'WS');
+    eq('BWF records it as one win and one loss',
+      `${fn_d.win}-${fn_d.lose}`, '1-1');
+    eq('and as two games to none', `${fn_d.games.win}-${fn_d.games.lose}`, '2-0');
+    const fn_one = finalsRecord([fn_jp], 'WS', { today: '2026-11-30' });
+    eq('so the record reads 1-0', `${fn_one.wins}-${fn_one.losses}`, '1-0');
+    eq('with one round nobody played', fn_one.unplayed, 1);
+  }
+  /* ⚠ Her season total is not pinned: the Finals is still to be played and
+     every harvest moves it. What is pinned is that the two counts differ in the
+     one direction they can — BWF's is never the smaller. */
+  const fn_year = fn_rev.find(x => x.year === 2026);
+  const fn_sr = finalsRecord(fn_year.tournaments, 'WS', { today: '2026-11-30' });
+  check('her 2026 loses at most one match', fn_sr.losses <= 1,
+    `${fn_sr.wins}-${fn_sr.losses}, BWF ${fn_sr.countedWins}-${fn_sr.countedLosses}`);
+  check('and the counters are never the smaller',
+    fn_sr.countedWins >= fn_sr.wins && fn_sr.countedLosses >= fn_sr.losses);
+}
 
 process.exit(report());

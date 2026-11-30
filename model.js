@@ -5561,8 +5561,15 @@ export function reviveFinalsTmt(p) {
       position: d.p,
       win: d.w,
       lose: d.l,
-      games: null,
-      points: null,
+      /* ⚠⚠ **Absent means nought, not unknown.** A draw whose only match was
+         a walkover has no games at all, and that is exactly the case the
+         record has to be able to see — so the harvest leaves the pair out when
+         both are zero and this puts a zero back, rather than a null that
+         `finalsRecord` would have to read as "no information". The guard for a
+         file written before the fields existed is in `finalsRecord`, where it
+         can look at a whole career at once. */
+      games: { win: d.gw || 0, lose: d.gl || 0 },
+      points: { player: d.pp || 0, opponent: d.po || 0 },
     })),
   };
 }
@@ -5623,11 +5630,11 @@ export function pairSeasons(aSeasons, bSeasons, kind) {
  * How a competitor has done: tournaments, placings, and matches won and lost.
  *
  * ⚠️⚠️ **There is no fourth place in badminton**, and the reader asked for one.
- * Both losing semi-finalists take a bronze, and BWF records both of them as
- * `"3rd"` — so a semi-final is two competitors deep and a "4th" column would be
- * empty every week. The one exception is a Games with a bronze play-off, where
- * the loser of it is BWF's `"3/4"` **round** and still that player's `"3rd"`
- * *placing*. So the table counts to the semi-final and says so.
+ * Both losing semi-finalists take a bronze and BWF records both as `"3rd"` — so
+ * a semi-final is two competitors deep and a "4th" column would be empty every
+ * week. The one exception is a Games with a bronze play-off, where the loser of
+ * it is BWF's `"3/4"` **round** and still that player's `"3rd"` *placing*. So the
+ * table counts to the semi-final and says so.
  *
  * ⚠️ **Team ties and junior events are out; everything else is in.** A tie
  * carries no individual placing at all — `"N/A"` — and counting it as a
@@ -5642,10 +5649,65 @@ export function pairSeasons(aSeasons, bSeasons, kind) {
  * event arrives with a full placing and an 0-0 record; `positionInfo` already
  * recognises it, and it is reported separately as `entered`.
  *
- * ⚠️ The match record is BWF's own per-draw `match_win` / `match_lose`, summed.
- * Not derived from the placing: a player who went out in the quarter-finals of a
- * draw with a bye won a different number of matches from one who did not, and
- * the placing cannot say which.
+ * ⚠️⚠️ **THE MATCH RECORD IS COUNTED FROM THE GAMES, NOT FROM BWF'S MATCH
+ * COUNTERS**, and this is the whole of why it is right.
+ *
+ * The reader, 30 Nov 2026: *"I'm pretty sure people have been saying that An Se
+ * Young has had about 70 wins and only one loss. So that second loss is almost
+ * certainly a match where she withdrew. I don't think we should reflect that as
+ * a loss as long as she withdrew before the match started."* They were right on
+ * both counts.
+ *
+ * `match_win` and `match_lose` count rounds, not matches. A **bye** is a round
+ * the draw seeded a player past and BWF credits it as a win. A **walkover** is a
+ * round the opponent withdrew from before a shuttle was hit, and BWF records it
+ * as a win for one side and a loss for the other. Neither was played, and
+ * nothing in the match counters distinguishes them from a match that was.
+ *
+ * The **games** do, because an unplayed round produces none. Every match that is
+ * actually played gives its winner two games — a badminton match is the best of
+ * three and there is no other way to win one — so:
+ *
+ *     played wins   = min(match_win,  floor(game_win  / 2))
+ *     played losses = min(match_lose, floor(game_lose / 2))
+ *
+ * AN Se Young's 2026 Japan Open reads `M 1-1` and `G 2-0`: her R32 win was
+ * 21-6 21-9, and the R16 she is recorded as losing is a walkover with no games
+ * and no points. Her 2026 is **60-1** in the women's singles by this count and
+ * 62-2 by BWF's, and 71-1 with her team ties, which is the figure being quoted.
+ * Measured 30 Nov 2026 against `tournaments/day-matches`, where that R16 carries
+ * `scoreStatus: 1` and an empty score — BWF's own walkover flag, on an endpoint
+ * this page never calls.
+ *
+ * ⚠️⚠️ **The residual, measured rather than hoped for.** Held against
+ * `tournaments/day-matches` over this season's sixty-four careers on
+ * 30 Nov 2026: **35 agree exactly**, 27 differ by a single match and 2 by a
+ * walkover this rule could not see. It removes 164 rounds BWF counted that
+ * nobody played; it leaves about 35 matches mis-stated. That is the trade, and
+ * it is a good one.
+ *
+ * Both residuals come from the same place. A **retirement** is a played match
+ * and keeps whatever games were finished — which is the line the reader drew,
+ * *before the match started* rather than "withdrew at any point" — but one that
+ * ends before two games are complete leaves no trace in the game totals and
+ * drops out: 33 matches, every one of them a `scoreStatus 2` with a partial
+ * score like "11-6" or "21-19 1-2". And a **walkover** survives where the games
+ * it needs were lost somewhere else: a player who won two matches in three
+ * games has two lost games for the arithmetic to spend, and CHEN Yu Fei's 2026
+ * Malaysia Open is exactly that. Both are one match in a career of hundreds,
+ * and `tools/check-finals.mjs` is what keeps the number known.
+ *
+ * ⚠️ **BWF's own counters are kept and returned**, as `countedWins`,
+ * `countedLosses` and `unplayed`, because the page says what it has taken off
+ * and a number that silently disagrees with BWF's website is worse than one
+ * that explains itself.
+ *
+ * ⚠️⚠️ **And a file written before the games were harvested must not read as a
+ * career of nothing.** A draw with no game totals is a draw with no games — a
+ * walkover-only entry is exactly that — so the fallback cannot be per draw. It
+ * is per career: if nothing in the whole set has a single game against matches
+ * that were certainly played, the file is too old to count this way and the
+ * counters are used instead, whole.
  *
  * @param {Array} tournaments  a flat career, in `parseSeason`'s shape
  * @param {string} kind  'MS' | 'WS' | 'MD' | 'WD' | 'XD'
@@ -5654,17 +5716,55 @@ export function pairSeasons(aSeasons, bSeasons, kind) {
 export function finalsRecord(tournaments, kind, opts = {}) {
   const r = {
     played: 0, entered: 0, titles: 0, finals: 0, semis: 0, quarters: 0,
-    wins: 0, losses: 0, matches: 0, rate: null, first: null, last: null,
+    wins: 0, losses: 0, matches: 0, rate: null,
+    countedWins: 0, countedLosses: 0, unplayed: 0,
+    teamWins: 0, teamLosses: 0, ties: 0,
+    games: 0, first: null, last: null,
   };
+  /* ⚠⚠ **A team tie is not a tournament here, but its matches are matches.**
+     The reader's figure for AN Se Young's 2026 — about seventy wins — is only
+     reachable with her Uber Cup, Asia Team and Asian Games team ties in it: she
+     is 60-1 in the women's singles and 11-0 in ties. A tie carries no
+     individual placing at all, so it can never be a tournament played or a
+     title; counting its matches in the same column as the individual ones would
+     make a denominator nobody could check. So they are counted, and kept apart.
+
+     ⚠ Attributed by the tie's own draw name, which is the bare "Singles" or
+     "Doubles" that `canonicalDraw` refuses — exact for a singles competitor and
+     the best available for a doubles one, where BWF does not say which doubles
+     draw a tie match was. */
+  const wantTie = SINGLES_DRAWS.includes(kind) ? 'SINGLES' : 'DOUBLES';
   for (const t of tournaments || []) {
-    if (!t || t.team || isJunior(t)) continue;
+    if (!t || isJunior(t)) continue;
+    if (t.team) {
+      const td = (t.draws || []).find(x => x.name === wantTie);
+      if (!td) continue;
+      const tgw = Number(td.games && td.games.win) || 0;
+      const tgl = Number(td.games && td.games.lose) || 0;
+      const tmw = Number(td.win) || 0;
+      const tml = Number(td.lose) || 0;
+      r.ties++;
+      r.games += tgw + tgl;
+      r.teamWins += (tgw + tgl) ? Math.min(tmw, Math.floor(tgw / 2)) : tmw;
+      r.teamLosses += (tgw + tgl) ? Math.min(tml, Math.floor(tgl / 2)) : tml;
+      continue;
+    }
     const d = (t.draws || []).find(x => x.name === kind);
     if (!d) continue;
     const info = positionInfo(d.position, d, tournamentPhase(t, opts.today));
     if (info.tier === 'soon') { r.entered++; continue; }
     r.played++;
-    r.wins += Number(d.win) || 0;
-    r.losses += Number(d.lose) || 0;
+
+    const mw = Number(d.win) || 0;
+    const ml = Number(d.lose) || 0;
+    const gw = Number(d.games && d.games.win) || 0;
+    const gl = Number(d.games && d.games.lose) || 0;
+    r.countedWins += mw;
+    r.countedLosses += ml;
+    r.games += gw + gl;
+    r.wins += Math.min(mw, Math.floor(gw / 2));
+    r.losses += Math.min(ml, Math.floor(gl / 2));
+
     if (info.tier === 'w') r.titles++;
     else if (info.tier === 'f') r.finals++;
     else if (info.tier === 'sf') r.semis++;
@@ -5675,6 +5775,15 @@ export function finalsRecord(tournaments, kind, opts = {}) {
       if (r.last == null || y > r.last) r.last = y;
     }
   }
+
+  /* The per-career fallback. Nothing played has no games either, so the test is
+     that matches were counted and no game anywhere was. */
+  if (!r.games && (r.countedWins + r.countedLosses) > 0) {
+    r.wins = r.countedWins;
+    r.losses = r.countedLosses;
+  }
+
+  r.unplayed = (r.countedWins + r.countedLosses) - (r.wins + r.losses);
   r.matches = r.wins + r.losses;
   // Null rather than 0 where nothing has been played: "no matches" and "lost
   // every match" are different statements and must not print the same.

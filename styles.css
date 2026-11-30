@@ -2143,3 +2143,15 @@ body[data-page="winners"] .legends { display: none !important; }
 /* ⚠️ A measure, like every other long line of prose on the site. Without it
    this one ran the full width of a 1680px window and read as a banner. */
 #finNote { max-width: 104ch; }
+
+/* The Record table's sort. A caret on every column, dim until it is the one in
+   force — a control a reader cannot see is not a control. */
+.fintab th[data-fsort] { cursor: pointer; user-select: none; }
+.fintab th[data-fsort]:hover { color: var(--text-dim); }
+.fintab th[data-fsort]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.fintab th .caret { margin-left: 3px; opacity: .22; font-size: 9px; }
+.fintab th .caret.on { opacity: 1; color: var(--accent-text, var(--text)); }
+.fintab th[aria-sort]:not([aria-sort="none"]) { color: var(--text); }
+.fintab td.dim { color: var(--text-muted); }
+/* The footnote under the table wants a measure too — see #finNote. */
+#finBody .note { max-width: 104ch; }

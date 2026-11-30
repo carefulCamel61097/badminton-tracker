@@ -169,7 +169,11 @@ coming is worth more than a chip that is not there.
 
 **Seasons** is the Seasons page's own strip, one card per competitor, filtered to the
 discipline on screen. **Record** is the same competitors as a table: tournaments played, then
-1st, 2nd, SF and QF, then matches won, matches lost, the total, and the rate.
+1st, 2nd, SF and QF, then matches won, matches lost, the total, the rate, and the team ties
+kept apart. **Click any column to sort by it** — a first click on a number puts the biggest at
+the top, because somebody who clicks *Win rate* wants to see who is top; a second click flips
+it. The column in force travels in the link, so `#pg=finals&fm=record&fo=rate.desc` is a link
+to the eight in order of win rate.
 
 A third chip row says **how far back** — this season, the last three, or the whole career.
 This season by default: eight competitors with twenty seasons each is a hundred and sixty
@@ -208,19 +212,56 @@ why.
 moment a draw is published, so next week's event arrives with a full placing and an 0-0
 record. Those are reported separately, as *to come*.
 
-⚠️⚠️ **A bye counts as a win, because BWF counts it as one.** The match totals are BWF's own
-per-draw `match_win` / `match_lose`. Checked on 30 Nov 2026 against `tournaments/day-matches`
-— a different endpoint, which hands over the matches themselves rather than a total — the two
-agree exactly on all sixty-four 2026 careers **except for 94 wins, every one of them a round
-the player was seeded past**. Losses agree everywhere. `tools/check-finals.mjs` is how that
-was measured and how it stays measurable.
+⚠️⚠️ **The match record is counted from the games, not from BWF's match counters**, and this
+is the whole of why it is right.
+
+The reader, 30 Nov 2026: *"I'm pretty sure people have been saying that An Se Young has had
+about 70 wins and only one loss. So that second loss is almost certainly a match where she
+withdrew. I don't think we should reflect that as a loss as long as she withdrew before the
+match started."* Right on both counts.
+
+`match_win` and `match_lose` count **rounds**, not matches. A **bye** is a round the draw
+seeded a player past, and BWF credits it as a win. A **walkover** is a round the opponent
+withdrew from before a shuttle was hit, and BWF records it as a win for one and a loss for the
+other. Neither was played, and nothing in the match counters tells them apart from a match
+that was.
+
+The **games** do, because an unplayed round produces none. Every match that is actually played
+gives its winner two games — a badminton match is the best of three and there is no other way
+to win one — so:
+
+```
+played wins   = min(match_win,  floor(game_win  / 2))
+played losses = min(match_lose, floor(game_lose / 2))
+```
+
+AN Se Young's 2026 Japan Open reads `M 1-1` and `G 2-0`: her R32 win was 21-6 21-9, and the
+R16 she is recorded as losing is a walkover with no games and no points. Her 2026 is **60–1**
+in the women's singles here and 62–2 by BWF's counters — and **71–1** with her team ties,
+which is the figure being quoted.
+
+⚠️ **Team ties are counted and kept apart.** A Thomas, Uber or Asian Games tie carries no
+individual placing at all, so it can never be a tournament played or a title; but its matches
+are matches, and they are the whole difference between this table and the number people
+repeat. They have a **Team** column of their own and stay out of the rate.
+
+⚠️⚠️ **The residual is measured, not hoped for.** Held against `tournaments/day-matches` over
+this season's sixty-four careers: **35 agree exactly**, 27 differ by a single match, 2 by a
+walkover this rule cannot see. It removes **164 rounds** BWF counted that nobody played and
+leaves about 35 matches mis-stated. Both residuals come from the same arithmetic: a
+**retirement** that ends before two games are finished leaves no trace in the game totals and
+drops out (33 matches, every one a `scoreStatus 2` with a partial score like `11-6`), and a
+**walkover** survives where the games it needs were lost somewhere else — a player who won two
+matches in three games has two lost games for the arithmetic to spend. `tools/check-finals.mjs`
+is how that is measured and how it stays measurable.
 
 ### Held against the other two sources
 
 The reader asked for it checked both ways, and it was (30 Nov 2026).
 
-Against **BWF**: exactly, by construction and by the independent count above. The figures on
-this page are BWF's figures.
+Against **BWF**: the tournaments, the placings and the titles are BWF's own, exactly. The
+match totals deliberately are **not** — they are BWF's games rather than BWF's match counters,
+for the reason above, and the page says so wherever it prints one.
 
 Against **badmintonranks.com**: close, and not the same, because it is not counting the same
 events. Christo POPOV's men's singles reads 349–140 there and 346–126 here with juniors
@@ -1586,7 +1627,7 @@ never a hidden feature — and each page's own keys are printed under its notes.
 | **Tournament** | <kbd>O</kbd> order of play · <kbd>B</kbd> bracket · <kbd>S</kbd> starred only |
 | **Tournament** | <kbd>↑</kbd> <kbd>↓</kbd> the day, or — in the bracket — how much of the draw |
 | **Tournament** | <kbd>M</kbd> <kbd>W</kbd> <kbd>X</kbd> the discipline; press again for that gender's doubles |
-| **Finals** | <kbd>E</kbd> every tournament · <kbd>R</kbd> the record table |
+| **Finals** | <kbd>E</kbd> every tournament · <kbd>R</kbd> the record table, whose columns sort on a click |
 | **Finals** | <kbd>M</kbd> <kbd>W</kbd> <kbd>X</kbd> the discipline; press again for that gender's doubles |
 | **Finals** | <kbd>↑</kbd> <kbd>↓</kbd> how far back — up shows more seasons |
 | **Winners** | <kbd>Y</kbd> year · <kbd>B</kbd> board · <kbd>S</kbd> score · <kbd>C</kbd> career · <kbd>E</kbd> the dominance band |

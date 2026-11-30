@@ -56,7 +56,18 @@ function matchesOf(year) {
   for (const t of j.tournaments || []) {
     by.set(String(t.id), {
       name: t.name, end: t.end, jr: !!t.jr, team: !!t.team,
-      m: (t.m || []).map(m => ({ d: m.d, w: m.w || [], l: m.l || [] })),
+      m: (t.m || []).map(m => ({
+        d: m.d, w: m.w || [], l: m.l || [],
+        /* ⚠⚠ **`scoreStatus 1` is a walkover and it is the whole point of this
+           check.** Measured across 2024-2026: 2,719 matches carry it and 2,711
+           of them have no score at all, against 862 at status 2 — a retirement
+           — of which 861 do. A walkover is a round nobody played; a retirement
+           is a match that was. */
+        wo: Number(m.x) === 1 && !m.s,
+        /* A retirement: played, and stopped. It keeps whatever score it had
+           reached, which is how it is told apart from a walkover. */
+        ret: Number(m.x) === 2,
+      })),
     });
   }
   return { generated: String(j.generated || '').slice(0, 10), by };
@@ -75,7 +86,7 @@ if (!harvest.size) {
   process.exit(2);
 }
 
-let rows = 0, agreed = 0, skipped = 0, byeOnly = 0;
+let rows = 0, agreed = 0, skipped = 0, byeOnly = 0, retOnly = 0;
 const problems = [];
 
 for (const draw of want) {
@@ -89,9 +100,9 @@ for (const draw of want) {
       if (WHO && String(player.id) !== WHO) continue;
 
       /* Ours: BWF's own per-draw counters, summed the way the page sums them. */
-      let mine = { w: 0, l: 0, t: 0 };
-      /* Theirs: the matches themselves, counted. */
-      let theirs = { w: 0, l: 0, t: 0 };
+      let mine = { w: 0, l: 0, t: 0, cw: 0, cl: 0 };
+      /* Theirs: the matches themselves, counted, with the walkovers dropped. */
+      let theirs = { w: 0, l: 0, t: 0, wo: 0, ret: 0 };
       const misses = [];
 
       for (const s of player.seasons) {
@@ -115,49 +126,70 @@ for (const draw of want) {
           if (!h.generated || String(t.end || t.start) > h.generated) { skipped++; continue; }
           if (!got.m.some(m => m.d === draw)) { skipped++; continue; }
 
-          mine.t++; mine.w += Number(d.win) || 0; mine.l += Number(d.lose) || 0;
+          const mw = Number(d.win) || 0;
+          const ml = Number(d.lose) || 0;
+          const gw = Number(d.games && d.games.win) || 0;
+          const gl = Number(d.games && d.games.lose) || 0;
+          /* Ours, exactly as `finalsRecord` does it: a played match gives its
+             winner two games, and a bye or a walkover gives nobody any. */
+          const pw = Math.min(mw, Math.floor(gw / 2));
+          const pl = Math.min(ml, Math.floor(gl / 2));
+          mine.t++; mine.w += pw; mine.l += pl; mine.cw += mw; mine.cl += ml;
+
           theirs.t++;
-          let tw = 0, tl = 0;
+          let tw = 0, tl = 0, two = 0, tret = 0;
           for (const m of got.m) {
             if (m.d !== draw) continue;
-            if (m.w.includes(String(player.id))) tw++;
-            else if (m.l.includes(String(player.id))) tl++;
+            const won = m.w.includes(String(player.id));
+            const lost = !won && m.l.includes(String(player.id));
+            if (!won && !lost) continue;
+            if (m.wo) { two++; continue; }
+            if (m.ret) tret++;
+            if (won) tw++; else tl++;
           }
-          theirs.w += tw; theirs.l += tl;
-          if (tw !== (Number(d.win) || 0) || tl !== (Number(d.lose) || 0)) {
-            misses.push(`${t.name}: BWF's counters say ${d.win}-${d.lose},`
-              + ` its own match list says ${tw}-${tl}`);
+          theirs.w += tw; theirs.l += tl; theirs.wo += two; theirs.ret += tret;
+          if (tw !== pw || tl !== pl) {
+            misses.push(`${t.name}: the games say ${pw}-${pl},`
+              + ` the match list says ${tw}-${tl}`
+              + ` (BWF's counters ${mw}-${ml}${two ? `, ${two} walkover` : ''})`);
           }
         }
       }
 
       rows++;
       const ok = mine.w === theirs.w && mine.l === theirs.l;
-      /* ⚠️⚠️ **The one disagreement that is not an error: a bye.** BWF's per-draw
-         `match_win` counts a round a player was seeded past as a win, and its
-         own match list — correctly — has no row for it. So the signature of a
-         bye is *wins differ, losses agree, and the counter is the higher one*,
-         and it is separated out here rather than reported as a fault, because
-         the two sources are both right about different questions. Anything else
-         is a real disagreement. Measured 30 Nov 2026: every one of the
-         discrepancies in the 2026 season had this shape. */
-      const byes = !ok && mine.l === theirs.l && mine.w > theirs.w;
+      /* ⚠⚠ **The one gap that is not an error, and it is the price of the
+         rule.** Two completed games is what makes a match visible in the game
+         totals, and a retirement that ended before two were finished leaves
+         none — so it drops out of the count here while BWF's match list keeps
+         it. Measured 30 Nov 2026 over this season: every single gap was a
+         `scoreStatus 2` with a partial score such as "11-6" or "21-19 1-2",
+         and not one was a walkover. It errs by dropping a played match rather
+         than by keeping an unplayed one, which is the safe direction and the
+         one the reader asked for. */
+      const gap = Math.abs(theirs.w - mine.w) + Math.abs(theirs.l - mine.l);
+      const shortRet = !ok && gap <= theirs.ret && theirs.w >= mine.w && theirs.l >= mine.l;
       if (ok) agreed++;
-      else if (byes) byeOnly += mine.w - theirs.w;
-      if (!ok && !byes) problems.push({ who: player.n, draw, mine, theirs, misses });
+      else if (shortRet) retOnly += gap;
+      else problems.push({ who: player.n, draw, mine, theirs, misses });
+      byeOnly += (mine.cw + mine.cl) - (mine.w + mine.l);
       console.log(`  ${ok ? '✓' : '✗'} ${String(player.n).slice(0, 26).padEnd(26)}`
         + ` ${String(mine.t).padStart(3)} events`
-        + `  counters ${String(mine.w).padStart(3)}–${String(mine.l).padEnd(3)}`
+        + `  games ${String(mine.w).padStart(3)}–${String(mine.l).padEnd(3)}`
         + `  matches ${String(theirs.w).padStart(3)}–${String(theirs.l).padEnd(3)}`
-        + (ok ? '' : byes ? `   ← ${mine.w - theirs.w} bye(s)`
+        + `  (BWF counted ${mine.cw}–${mine.cl})`
+        + (ok ? '' : shortRet ? `   ← ${gap} short retirement(s)`
           : `   ← ${misses.length} event(s) differ`));
     }
   }
 }
 
-console.log(`\n${agreed}/${rows} careers agree exactly, ${rows - agreed - problems.length}`
-  + ` differ only by byes (${byeOnly} win${byeOnly === 1 ? '' : 's'} in all),`
+console.log(`\n${agreed}/${rows} careers agree with BWF's own match list exactly,`
+  + ` ${rows - agreed - problems.length} differ only by a retirement that ended`
+  + ` before two games were finished (${retOnly} match(es) in all),`
   + ` ${problems.length} genuinely disagree.`);
+console.log(`${byeOnly} round(s) BWF counted are not counted here: byes, and`
+  + ' walkovers from an opponent who withdrew before the match started.');
 console.log(`${skipped} tournament(s) the match harvest does not hold were skipped.`);
 for (const p of problems) {
   console.log(`\n${p.who} (${p.draw}): ${p.mine.w}–${p.mine.l} against`

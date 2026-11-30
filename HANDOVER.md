@@ -1052,10 +1052,51 @@ only exception is a Games with a bronze play-off, whose loser is BWF's `"3/4"` *
 still a `"3rd"` *placing* on their own row. The table stops at the semi-final and says why,
 which is better than printing a column of zeroes.
 
-#### ⚠️⚠️ A bye counts as a win, because BWF counts it as one
+#### ⚠️⚠️ The match record is counted from the games
 
 The reader also asked that anything built from our own data be checked against BWF and
-against badmintonranks.com. It was, and the check found something.
+against badmintonranks.com. It was, the check found something, and then the reader found
+the rest of it.
+
+*"I'm pretty sure people have been saying that An Se Young has had about 70 wins and only one
+loss. So that second loss is almost certainly a match where she withdrew. I don't think we
+should reflect that as a loss as long as she withdrew before the match started."* (30 Nov
+2026.) Both halves were right. Her 2026 Japan Open R16 carries `scoreStatus: 1` and an empty
+score on `tournaments/day-matches` — BWF's own walkover flag — and her per-draw totals read
+`M 1-1` with `G 2-0`, because her R32 win was 21-6 21-9 and the round she is recorded as
+losing produced nothing at all.
+
+**So the match record is counted from the games, not from the match counters.** Every played
+match gives its winner two games; a bye and a walkover give nobody any:
+
+```
+played wins   = min(match_win,  floor(game_win  / 2))
+played losses = min(match_lose, floor(game_lose / 2))
+```
+
+Her 2026 becomes **60–1** in the women's singles against BWF's 62–2, and **71–1** with her
+eleven team-tie wins, which is the figure being quoted. The harvest now keeps `game_win`,
+`game_lose` and the point totals, which the first version dropped with a comment saying
+nothing read them.
+
+**Team ties are counted and kept apart.** A tie carries no individual placing, so it can never
+be a tournament played or a title — but a Uber Cup singles match is a match, and the eleven of
+them are the whole difference between this table and the number people repeat. Their own
+column, out of the rate.
+
+**The residual is measured.** Against `day-matches` over sixty-four careers: 35 agree exactly,
+27 differ by one match, 2 by a walkover the rule cannot see. It removes 164 unplayed rounds
+and leaves about 35 matches mis-stated — a retirement that ends before two games are finished
+leaves no trace in the game totals (33 matches, every one `scoreStatus 2` with a partial
+score), and a walkover survives where the games it needs were lost in a three-game win. Both
+are one match in a career of hundreds, and the direction is the safe one.
+
+#### ⚠️ What the first version of this did, and why it is recorded
+
+The page shipped on 30 Nov 2026 printing BWF's counters with a note saying a bye was in them.
+That was honest and it was not good enough: the number on the page disagreed with the number
+everybody quotes, and a note does not fix a wrong figure. The check that found the byes is the
+same check that now proves the fix.
 
 `tools/check-finals.mjs` holds the Finals files against `raw/matches-<year>.json`. These are
 **two BWF endpoints that have never met**: the files are built from `vue-player-tournaments`,
@@ -1064,18 +1105,16 @@ the match harvest is built from `tournaments/day-matches`, which answers per day
 tournament and hands over the matches themselves, with a winner and a loser on each. The same
 claim can be reached twice with neither route able to borrow from the other.
 
-Across all sixty-four 2026 careers: **0 genuine disagreements**, and **94 wins** that exist in
-the counter and not in the match list. Every one of them is a bye. Mathias CHRISTIANSEN and
-Alexandra BØJE at the 2026 Worlds: the counter says 2–1, and the match list has them playing
-the R32 and losing the R16 — the XD draw ran 16 R64 matches into a 32-pair R16, so sixteen
-pairs were seeded past the first round and BWF counted that round for them. Losses agree
-everywhere, which is the signature: a bye cannot be lost.
+Across all sixty-four 2026 careers the counters held **164 rounds** that the match list has no
+row for. Mathias CHRISTIANSEN and Alexandra BØJE at the 2026 Worlds: the counter says 2–1, and
+the match list has them playing the R32 and losing the R16 — the XD draw ran 16 R64 matches
+into a 32-pair R16, so sixteen pairs were seeded past the first round and BWF counted that
+round for them.
 
-So the page prints BWF's number and says what is in it, on the column header and in the note.
-Deriving a bye-free count is not possible from `vue-player-tournaments` alone — it would need
-the draw size, which this page does not fetch — and the alternative, sourcing the match totals
-from `raw/`, would tie a daily workflow to a gitignored 146 MB artifact that lives on one
-machine. Stated, not silently corrected.
+The games see all of it without a second endpoint, which is what the rule above is built on.
+`scoreStatus` is the proof rather than the source: measured over 2024–2026, **1** is a
+walkover (2,719 matches, 2,711 of them with no score at all) and **2** is a retirement (862,
+of which 861 have one).
 
 #### Held against badmintonranks.com
 
@@ -1092,6 +1131,18 @@ Close, and not the same, and the gap runs one way every time: they hold more. BW
 of what a player entered begins in 2007; badmintonranks carries national championships,
 pre-2007 seasons, and an individual title BWF's record does not. Neither is wrong — they
 answer different questions. This page answers BWF's, and says so.
+
+#### The table sorts
+
+*"I think we should add that we can rearrange the table based on the different columns ... so
+that I could, for example, show An Se Young with the highest win rate at the top. By clicking
+on an down arrow next to the win rate, to signify descending."* Every column is a control, with
+a caret on all of them — dim until it is the one in force, because a header that grew an arrow
+only once it had been clicked would never be clicked. A first click on a number sorts
+**downwards**, which is what somebody clicking "Win rate" is asking for; the rank and the name
+start upwards, because those are already in their natural order. The race rank is the tie-break
+always, so eight competitors on the same number of titles do not reshuffle between renders.
+The column in force travels in the link as `fo=rate.desc`.
 
 #### A pair is not either half of it
 

@@ -5423,7 +5423,7 @@ await b.ev(`window.BST.finals.chip('Mode', 'record')`);
 await b.wait(250);
 const finTable = await b.ev('window.BST.finals.table()');
 eq('a row per competitor', finTable.rows.length, 8);
-eq('eleven columns', finTable.head.length, 11);
+eq('twelve columns', finTable.head.length, 12);
 check('both halves of the share are columns of their own',
   finTable.head.includes('Won') && finTable.head.includes('Matches')
   && finTable.head.includes('Win rate'), finTable.head.join(','));
@@ -5443,6 +5443,105 @@ const finRecs = await b.ev('window.BST.finals.records()');
 check('the model and the table agree on the titles',
   finRecs.every((r, i) => String(r.titles) === finTable.rows[i][3]),
   finRecs.map(r => r.titles).join(',') + ' vs ' + finTable.rows.map(r => r[3]).join(','));
+
+/* ---- a round nobody played ----
+
+   ⚠⚠ The reader, 30 Nov 2026: *"I'm pretty sure people have been saying that
+   An Se Young has had about 70 wins and only one loss. So that second loss is
+   almost certainly a match where she withdrew."* It was: her 2026 Japan Open
+   reads `M 1-1` with `G 2-0`, and BWF's own day-matches carries that R16 as a
+   walkover with no score. The match record is counted from the games, so the
+   round nobody played is in neither column.
+   ==================================================================== */
+
+check('BWF\u2019s counters hold rounds this table does not',
+  finRecs.some(r => r.unplayed > 0),
+  finRecs.map(r => `${r.who}:${r.unplayed}`).join(' '));
+check('and the counters are never the smaller of the two',
+  finRecs.every(r => r.countedWins >= r.wins && r.countedLosses >= r.losses));
+check('the table says so under it',
+  /byes, and walkovers/.test(finTable.foot), finTable.foot);
+
+await b.ev(`window.BST.finals.chip('Kind', 'WS')`);
+check('the women\u2019s singles file loads',
+  await b.until('window.BST.finals.ready()', { timeout: 60000 }));
+const finASY = (await b.ev('window.BST.finals.records()'))
+  .find(r => /AN Se Young/i.test(r.who));
+check('AN Se Young is in the field', !!finASY, JSON.stringify(finASY || null));
+if (finASY) {
+  /* ⚠ Not pinned to a number: the Finals is still to be played and every
+     harvest moves her season. Pinned is that she has at most one loss in it,
+     which is what the reader said and what BWF's own counters disagree with. */
+  check('she has lost at most one match this season', finASY.losses <= 1,
+    `${finASY.wins}\u2013${finASY.losses}, BWF counts `
+    + `${finASY.countedWins}\u2013${finASY.countedLosses}`);
+  check('and BWF counts more rounds than she played', finASY.unplayed > 0,
+    String(finASY.unplayed));
+}
+await b.ev(`window.BST.finals.chip('Kind', 'MS')`);
+await b.until('window.BST.finals.ready()', { timeout: 60000 });
+
+/* ---- sorting the table ----
+
+   The reader again: *"I think we should add that we can rearrange the table
+   based on the different columns ... so that I could, for example, show An Se
+   Young with the highest win rate at the top."*
+   ==================================================================== */
+
+const finOrder = () => b.ev('window.BST.finals.table()');
+let finT = await finOrder();
+check('every column offers a sort',
+  finT.order.every(c => !!c.key && !!c.caret), JSON.stringify(finT.order));
+eq('and the rank is the one in force to begin with',
+  finT.order.find(c => c.lit).key, 'rank');
+eq('pointing up, because one is at the top',
+  finT.order.find(c => c.lit).by, 'ascending');
+
+await b.ev(`window.BST.finals.sortBy('rate')`);
+await b.wait(200);
+finT = await finOrder();
+/* ⚠ A first click on a number sorts **down**: somebody who clicks "Win rate"
+   wants to see who is top, not who is bottom. */
+eq('a first click on the win rate sorts it downwards',
+  finT.order.find(c => c.lit).by, 'descending');
+eq('and lights that column, not the rank', finT.order.find(c => c.lit).key, 'rate');
+const finRates = finT.rows.map(r => parseFloat(r[10]));
+check('the best win rate is at the top',
+  finRates.every((v, i) => i === 0 || finRates[i - 1] >= v), finRates.join(' '));
+
+await b.ev(`window.BST.finals.sortBy('rate')`);
+await b.wait(200);
+finT = await finOrder();
+eq('a second click flips it', finT.order.find(c => c.lit).by, 'ascending');
+const finUp = finT.rows.map(r => parseFloat(r[10]));
+check('and the worst is at the top now',
+  finUp.every((v, i) => i === 0 || finUp[i - 1] <= v), finUp.join(' '));
+
+await b.ev(`window.BST.finals.sortBy('titles')`);
+await b.wait(200);
+finT = await finOrder();
+const finTitles = finT.rows.map(r => Number(r[3]));
+check('titles sort downwards too',
+  finTitles.every((v, i) => i === 0 || finTitles[i - 1] >= v), finTitles.join(' '));
+/* ⚠⚠ The rank is the tie-break, always: eight competitors on the same number
+   of titles must not reshuffle between renders. */
+const finTied = finT.rows.filter((r, i, all) =>
+  i > 0 && Number(all[i - 1][3]) === Number(r[3]));
+check('and ties keep the race order',
+  finTied.every(r => true) && finT.rows.every((r, i, all) =>
+    i === 0 || Number(all[i - 1][3]) > Number(r[3])
+    || Number(all[i - 1][0]) < Number(r[0])),
+  finT.rows.map(r => `${r[0]}:${r[3]}`).join(' '));
+
+/* The column in force is what a link to this table is about. */
+const finSortHash = await b.ev('location.hash');
+check('the ordering travels in the link', /fo=titles\.desc/.test(finSortHash),
+  finSortHash);
+await b.ev(`window.BST.finals.sortBy('rank')`);
+await b.wait(200);
+check('and the default ordering does not',
+  !/fo=/.test(await b.ev('location.hash')), await b.ev('location.hash'));
+
 
 /* ---- the doubles, where a competitor is a pair ---- */
 
