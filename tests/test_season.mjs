@@ -5685,10 +5685,10 @@ check('the other seven cards are not all asterisked',
 const finPctRecs = await b.ev('window.BST.finals.records()');
 const finWithTies = finStarCards
   .map((c, i) => ({ card: c, rec: finPctRecs[i] }))
-  .filter(x => x.rec && x.rec.ties > 0);
+  .filter(x => x.rec && x.rec.teamEvents > 0);
 check('somebody on this board played a team tie',
   finWithTies.length > 0,
-  finPctRecs.map(r => `${r.who}:${r.ties}`).join(' '));
+  finPctRecs.map(r => `${r.who}:${r.teamEvents}`).join(' '));
 check('the total on the card carries its own percentage',
   finWithTies.every(x => x.card.records[0].includes(
     `${x.rec.totalWins}${'–'}${x.rec.totalLosses} in all`
@@ -5702,8 +5702,23 @@ check('over the bigger denominator, which is what makes it a second rate',
   finWithTies.map(x => `${x.rec.matches}/${x.rec.totalMatches}`).join(' '));
 check('and the tooltip says which denominator that is',
   finWithTies.every(x =>
-    /with the \d+ team ties? counted in/.test(x.card.recordWhy[0])),
+    /with the team ties counted in/.test(x.card.recordWhy[0])),
   finWithTies.map(x => x.card.recordWhy[0]).join(' | '));
+/* ⚠️⚠️ The reader: *"why do we say “in team ties”? What does the word tie mean
+   here? If not draw."* It is one country against another, and the page has to
+   say so rather than assume it. It also has to count them right: the old
+   tooltip read "11–0 in 3 team ties", and a player fills one slot per tie, so
+   eleven matches are eleven ties at three *events*. */
+check('the matches are counted as ties and the competitions as events',
+  finWithTies.every(x => new RegExp(`the ${x.rec.teamWins + x.rec.teamLosses}`
+    + ` played for a country at ${x.rec.teamEvents} team event`)
+    .test(x.card.recordWhy[0])),
+  finWithTies.map(x => x.card.recordWhy[0]).join(' | '));
+check('and more ties than events, which is what the two words are for',
+  finWithTies.every(x =>
+    x.rec.teamWins + x.rec.teamLosses >= x.rec.teamEvents),
+  finWithTies.map(x =>
+    `${x.rec.teamWins + x.rec.teamLosses}/${x.rec.teamEvents}`).join(' '));
 
 /* Back to where the next block expects to find the page: men's singles, the
    record table. */

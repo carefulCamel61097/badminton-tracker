@@ -5899,7 +5899,15 @@ export function finalsRecord(tournaments, kind, opts = {}) {
     played: 0, entered: 0, titles: 0, finals: 0, semis: 0, quarters: 0,
     wins: 0, losses: 0, matches: 0, rate: null,
     countedWins: 0, countedLosses: 0, unplayed: 0,
-    teamWins: 0, teamLosses: 0, ties: 0,
+    /* ⚠️⚠️ **`teamEvents`, not `ties`.** It counts the team *competitions* a
+       career entered — an Uber Cup, an Asia Team Championships — and not the
+       country-against-country ties inside them. A player fills at most one slot
+       per tie, so `teamWins + teamLosses` is very nearly the number of ties
+       played, and the two numbers are miles apart: AN Se Young’s 2026 is 11
+       matches at 3 team events. Under the old name two tooltips read "11-0 in 3
+       team ties", which is arithmetically impossible and is what the reader
+       caught by asking what the word meant. */
+    teamWins: 0, teamLosses: 0, teamEvents: 0,
     totalWins: 0, totalLosses: 0, totalMatches: 0, totalRate: null,
     games: 0, first: null, last: null,
   };
@@ -5925,7 +5933,7 @@ export function finalsRecord(tournaments, kind, opts = {}) {
       const tgl = Number(td.games && td.games.lose) || 0;
       const tmw = Number(td.win) || 0;
       const tml = Number(td.lose) || 0;
-      r.ties++;
+      r.teamEvents++;
       r.games += tgw + tgl;
       r.teamWins += (tgw + tgl) ? Math.min(tmw, Math.floor(tgw / 2)) : tmw;
       r.teamLosses += (tgw + tgl) ? Math.min(tml, Math.floor(tgl / 2)) : tml;

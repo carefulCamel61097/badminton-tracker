@@ -3627,7 +3627,8 @@ const FIN_COLS = [
      in the women's singles and 11-0 in ties; the number being repeated is 71-1.
      Sorted on the wins, because a column holding two numbers has to sort on one. */
   { key: 'teamWins', label: 'Team', num: true, down: true,
-    why: 'matches won and lost in team ties, which carry no placing of their own' },
+    why: 'matches won and lost in team ties \u2014 a tie is one country against'
+      + ' another, as in a Thomas Cup round \u2014 which carry no placing of their own' },
   /* ⚠️ **And then added up, because that is the figure people say out loud.** The
      reader: *"I think it's also interesting to add a column with the total wins
      and losses. So including team."* The two columns before it are the honest
@@ -3802,16 +3803,23 @@ function finFieldNote(file) {
  * which denominator each one is over - see `finRecordLine`.
  */
 function finWhyTotal(r) {
-  if (!r.ties) {
+  if (!r.teamEvents) {
     return `${r.totalWins}–${r.totalLosses} in all. No team ties in this scope,`
       + ' so this is the columns beside it unchanged.';
   }
+  /* ⚠️⚠️ **`teamEvents` is the number of competitions, not of ties.** This
+     tooltip used to read "11–0 in 3 team ties", which cannot be: a player fills
+     one slot per tie, so eleven matches are eleven ties. The reader asked what
+     the word meant and that is how it was found — so the word is now defined
+     here, where it is met. */
   return `${r.wins}–${r.losses} in the draws and ${r.teamWins}–${r.teamLosses}`
-    + ` in ${r.ties} team tie${r.ties === 1 ? '' : 's'}:`
+    + ` in ties at ${r.teamEvents} team`
+    + ` event${r.teamEvents === 1 ? '' : 's'}:`
     + ` ${r.totalWins}–${r.totalLosses} in all`
     + (r.totalRate == null ? '' : ` (${(r.totalRate * 100).toFixed(1)}%)`)
-    + `. A tie carries no placing of its own, so none of it is a tournament`
-    + ' played or a title.';
+    + '. A tie is one country against another — a Thomas Cup quarter-final is'
+    + ' one tie of five matches — and it carries no placing of its own, so none'
+    + ' of it is a tournament played or a title.';
 }
 
 /** A face, or the initials BWF has no photograph for. */
@@ -3872,13 +3880,15 @@ function finRecordLine(r) {
     `${r.quarters} quarter${r.quarters === 1 ? '' : 's'}`,
     `${r.wins}–${r.losses} matches (${finPct(r)})`,
   ];
-  if (r.ties) bits.push(`${r.teamWins}–${r.teamLosses} in team ties`);
+  if (r.teamEvents) {
+    bits.push(`${r.teamWins}–${r.teamLosses} in team ties`);
+  }
   /* ⚠️ **With a rate, because the reader asked and the line is incomplete
      without it.** *“when I look at seasons, I see that we have added the wins and
      losses when we count all matches, including team matches. But there we
      didn’t put a win percentage behind it.”* Every other pair of numbers on
      this line carries one, so the total reading bare was the odd one out. */
-  if (r.ties) {
+  if (r.teamEvents) {
     bits.push(`${r.totalWins}–${r.totalLosses} in all (${finTotalPct(r)})`);
   }
   if (r.entered) bits.push(`${r.entered} to come`);
@@ -3897,9 +3907,10 @@ function finWhyRecord(r) {
   /* ⚠️ The other denominator, named as such. This tooltip hangs on the win
      rate as well as on the record line, so a reader who wants to know what the
      Total column comes to as a rate finds it on the rate itself. */
-  const all = !r.ties ? '' : ` ${r.totalWins} of ${r.totalMatches}`
-    + ` (${finTotalPct(r)}) with the ${r.ties} team`
-    + ` tie${r.ties === 1 ? '' : 's'} counted in.`;
+  const all = !r.teamEvents ? '' : ` ${r.totalWins} of ${r.totalMatches}`
+    + ` (${finTotalPct(r)}) with the team ties counted in — the`
+    + ` ${r.teamWins + r.teamLosses} played for a country at`
+    + ` ${r.teamEvents} team event${r.teamEvents === 1 ? '' : 's'}.`;
   if (!r.unplayed) {
     return `${r.wins} of ${r.matches} matches won.`
       + ' Counted from the games, which is the same as BWF\u2019s own total'
@@ -4033,9 +4044,10 @@ function finRecordTable(file) {
         + `${r.totalWins}–${r.totalLosses}</td>`;
     }
     if (col.key === 'teamWins') {
-      return `<td class="num dim" title="${esc('matches in team ties, counted'
-        + ' the same way and kept out of the rate beside them')}">`
-        + `${r.ties ? `${r.teamWins}–${r.teamLosses}` : ''}</td>`;
+      return `<td class="num dim" title="${esc('matches in team ties — one'
+        + ' country against another, as in a Thomas Cup round — counted the same'
+        + ' way and kept out of the rate beside them')}">`
+        + `${r.teamEvents ? `${r.teamWins}–${r.teamLosses}` : ''}</td>`;
     }
     const strong = col.key === 'titles' ? ' strong' : '';
     const tip = (col.key === 'wins' || col.key === 'losses' || col.key === 'matches')

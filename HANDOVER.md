@@ -1213,6 +1213,23 @@ then *71–1 in all* with nothing after it, which is the only pair of numbers on
 without a rate. `finTotalPct` — deliberately **not** `finPct`, which is the discipline’s — puts
 98.6% there, and `finWhyRecord` now carries the arithmetic for both.
 
+#### ⚠️⚠️ A tie is one country against another, and `ties` was counting the wrong thing
+
+The reader: *“why do we say ‘in team ties’? What does the word tie mean here? If not draw.”*
+It is the British sporting sense, as in a football *cup tie*: one country against another, with
+no suggestion of a level result — badminton has none. Korea *v* Denmark in the Uber Cup is one
+tie of five matches, three singles and two doubles, and three wins takes it. A player fills at
+most one slot, so for them a tie is a match.
+
+**Answering it found a bug.** `finalsRecord` carried a counter called `ties` that increments
+**once per team competition**, so two tooltips read *“11–0 in 3 team ties”* — which cannot be,
+because eleven matches at one slot each are eleven ties. AN Se Young’s 2026 is eleven ties at
+**three team events**: the Badminton Asia Team Championships (3), the Thomas & Uber Cup Finals
+(6) and the Asian Games team event (2). The field is now **`teamEvents`**, which is what it
+counts, and `teamWins + teamLosses` is the ties. The Team column’s header and cell and both
+record tooltips now define the word where a reader meets it, because a number nobody can parse
+the unit of is not a number.
+
 ⚠️ **The table column still has no percentage in it**, and that is not an oversight. A grid of
 numbers with *Win rate* in one column and a second percentage two columns along reads as a
 disagreement rather than as two denominators; the card has words between the two figures and

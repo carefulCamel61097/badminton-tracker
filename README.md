@@ -176,6 +176,14 @@ second click flips it. Every column carries a caret, dim until it is the one in 
 a control a reader cannot see is not a control. The column in force travels in the link, so
 `#pg=finals&fm=record&fo=rate.desc` is a link to the eight in order of win rate.
 
+⚠️ **A tie is one country against another.** The word is the British sporting one, as in a
+football *cup tie* — it has nothing to do with a drawn result, and badminton has none. Korea *v*
+Denmark in the Uber Cup is **one tie**, played as five matches: three singles and two doubles,
+and three wins takes it. A player fills at most one of those five slots, so for them one tie is
+one match. BWF files such a draw as a bare `SINGLES` or `DOUBLES` with a position of `N/A`,
+which is what `isTeamEvent` and `isTeamTie` key on, and that missing position is the whole
+reason these matches are kept apart: a tie awards no title, no final, no quarter-final.
+
 ⚠️ **Team** is the matches in team ties, which carry no placing of their own, and **Total** is
 those and the discipline added up. The reader asked for both and was right to: AN Se Young’s
 2026 is 60–1 in the women’s singles and 11–0 in ties, and the figure people repeat is
