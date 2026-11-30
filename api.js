@@ -13,7 +13,7 @@
 
 import {
   parseSeason, settleWinnerOrder, scheduleFromYear, dayOf,
-  scheduleSlot, scheduleOff, onSeniorCircuit,
+  scheduleSlot, scheduleOff, onSeniorCircuit, reviveFinals,
 } from './model.js';
 
 export const API = 'https://extranet-lv.bwfbadminton.com/api';
@@ -764,6 +764,44 @@ export function loadPodium(year) {
       .catch(e => { podiumFiles.delete(key); throw e; }));
   }
   return podiumFiles.get(key);
+}
+
+/* ============================ the Finals's field ============================
+
+   ⚠️ **Not a BWF call either**, and this one is the furthest from being one.
+   `data/finals-<season>-<CODE>.json` holds eight competitors *and their whole
+   careers* — sixteen of them in the doubles — walked offline by
+   `tools/harvest-finals.mjs`. Fetched live that is about 240 requests and over
+   a minute of serialised waiting; from this origin it is one file.
+
+   ⚠️ **One file per discipline**, fetched on demand, because a reader who opens
+   the page for the men's doubles should not pay for the other four. The men's
+   doubles file is the largest at sixteen careers.
+   ==================================================================== */
+
+const finalsFiles = new Map();
+
+/**
+ * The harvested Finals field for one discipline, revived into the app's own
+ * shape. Fetched once per page load.
+ *
+ * ⚠️ `reviveFinals` on the way out, and this is the only place it happens: what
+ * the file stores is `parseSeason`'s output with the derived fields stripped,
+ * and every view downstream has to be looking at the same revived shape the
+ * Seasons page holds or the two pages can disagree about what a tournament is.
+ */
+export function loadFinals(code, season) {
+  const key = `${season}-${String(code).toUpperCase()}`;
+  if (!finalsFiles.has(key)) {
+    finalsFiles.set(key, fetch(`data/finals-${key}.json`, { cache: 'no-cache' })
+      .then(r => {
+        if (!r.ok) throw new Error(`no harvested Finals field for ${key} on this server`);
+        return r.json();
+      })
+      .then(reviveFinals)
+      .catch(e => { finalsFiles.delete(key); throw e; }));
+  }
+  return finalsFiles.get(key);
 }
 
 /* ============================ the tournament now ============================

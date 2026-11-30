@@ -1005,6 +1005,103 @@ place in `GRID_ORDER`.
 
 ---
 
+### 2.23 The page that is preloaded, and the bye in BWF's own count — 30 Nov 2026
+
+The reader, 28 Nov 2026: *"I'm thinking we could temporarily add a extra page for
+specifically the World Tour Finals … preload it and give the opportunity to, for example,
+select a category like men's doubles and then see the seasons of all the 8 pairs under each
+other."* And on 30 Nov, having thought about it: not the ratings — *"it was a little bit
+unfinished … I don't really want to use this yet"* — and not yet the head-to-heads, because
+*"we don't know yet which head-to-heads are important to look at"*. What they did want was
+the strips, and under them **the total win rate, not only as a percentage, because I want to
+see both the numerator and the denominator**, and the tournaments played, won, and placed
+second, third and fourth.
+
+#### Preloaded, because fetching it is a minute
+
+Every other page in this app fetches as you read it. This one cannot. A career is one
+`vue-player-tournaments` request per season — nothing says which seasons a player competed
+in, so the only way to find out is to ask — and `api.js` serialises every request 320ms apart
+out of respect for an API that rate-limits bursts. Eight competitors is **sixteen careers** in
+the doubles, each up to twenty seasons: measured at about **240 requests and 77 seconds**
+before the page is whole.
+
+So `tools/harvest-finals.mjs` walks all sixty-four careers offline and writes one file per
+discipline, 320–550 KB each (50–100 KB over the wire, gzipped). The Finals is the only view
+whose subjects are known before anybody opens it, which is exactly what makes this possible;
+the Seasons page still fetches live for whoever you search for.
+
+⚠️ **The file stores `parseSeason`'s own output**, minus the fields that are functions of the
+others — `level`, `team`, `short` are recomputed by `reviveFinalsTmt` on the way in. A file
+that carried them would be a second copy of `levelLabel` frozen at harvest time, which is
+precisely how the strip came to print "level 74" while the grid said Continental Games
+(2.23's predecessor, a day earlier).
+
+#### The race is not the field
+
+`rankId: 9` is the HSBC Race to Finals. Its top eight qualify, but withdrawals move the line
+and on 30 Nov 2026 `vue-tournament-draws?tmtId=5602` was still empty. The file carries
+`provisional`, the page prints it and dates the standing, and the next harvest clears the flag
+by itself when the draw lands.
+
+#### There is no fourth place
+
+The reader asked for second, third and fourth. There is no fourth. Both losing semi-finalists
+take a bronze and BWF records both as `"3rd"`, so the column would be empty every week — the
+only exception is a Games with a bronze play-off, whose loser is BWF's `"3/4"` *round* and
+still a `"3rd"` *placing* on their own row. The table stops at the semi-final and says why,
+which is better than printing a column of zeroes.
+
+#### ⚠️⚠️ A bye counts as a win, because BWF counts it as one
+
+The reader also asked that anything built from our own data be checked against BWF and
+against badmintonranks.com. It was, and the check found something.
+
+`tools/check-finals.mjs` holds the Finals files against `raw/matches-<year>.json`. These are
+**two BWF endpoints that have never met**: the files are built from `vue-player-tournaments`,
+which answers per player and hands over a draw's `match_win` / `match_lose` as *counters*;
+the match harvest is built from `tournaments/day-matches`, which answers per day of a
+tournament and hands over the matches themselves, with a winner and a loser on each. The same
+claim can be reached twice with neither route able to borrow from the other.
+
+Across all sixty-four 2026 careers: **0 genuine disagreements**, and **94 wins** that exist in
+the counter and not in the match list. Every one of them is a bye. Mathias CHRISTIANSEN and
+Alexandra BØJE at the 2026 Worlds: the counter says 2–1, and the match list has them playing
+the R32 and losing the R16 — the XD draw ran 16 R64 matches into a 32-pair R16, so sixteen
+pairs were seeded past the first round and BWF counted that round for them. Losses agree
+everywhere, which is the signature: a bye cannot be lost.
+
+So the page prints BWF's number and says what is in it, on the column header and in the note.
+Deriving a bye-free count is not possible from `vue-player-tournaments` alone — it would need
+the draw size, which this page does not fetch — and the alternative, sourcing the match totals
+from `raw/`, would tie a daily workflow to a gitignored 146 MB artifact that lives on one
+machine. Stated, not silently corrected.
+
+#### Held against badmintonranks.com
+
+Reachable in a real windowed browser (the Elo API is signed and IP-blocks automation; the
+pages are not). Its player profiles carry exactly the comparison wanted — per-discipline
+career win–loss, a rate, and titles split adult and junior.
+
+| | badmintonranks | here |
+|---|---|---|
+| Christo POPOV, MS (juniors in) | 349–140, 71.4% | 346–126, 73.3% |
+| CHOU Tien Chen, MS | 626–353, 63.9%, 24 titles | 575–305, 65.3%, 23 titles |
+
+Close, and not the same, and the gap runs one way every time: they hold more. BWF's own list
+of what a player entered begins in 2007; badmintonranks carries national championships,
+pre-2007 seasons, and an individual title BWF's record does not. Neither is wrong — they
+answer different questions. This page answers BWF's, and says so.
+
+#### A pair is not either half of it
+
+In the doubles a competitor is a partnership and BWF ships no partner (2.4). `pairSeasons`
+reuses `pairDraws`: the tournaments both players finished in the same place at, which is exact
+for the titles and the lost finals and a guess below them. The card says how many of a
+player's own events were played together, because the difference is the number the reader is
+looking at — GOH Sze Fei has 157 men's doubles tournaments, Nur IZZUDDIN 151, and the pair
+147.
+
 ### 2.22 A harvest that runs itself — 22 Nov 2026
 
 The reader, on being told the files are written by hand: *"Wait, are you saying we do not have

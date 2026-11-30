@@ -52,6 +52,8 @@ import {
   careerDraws, pairDraws,
   YEAR_GROUPS, YEAR_GROUP_DEFAULT, YEAR_GROUPS_OFF, yearGroupOf, podiumIds, podiumKey,
   settlePodiumOrder, tierBadge, podiumSeason, podiumLedger,
+  reviveFinals, reviveFinalsTmt, finalsRecord, finalsSeasons, finalsScope,
+  pairSeasons, isJunior, FINALS_SCOPES, FINALS_SCOPE_DEFAULT, FINALS_FIELD,
 } from '../model.js';
 import {
   posterLayout, scorePosterLayout, gridPosterLayout, honoursPosterLayout,
@@ -5637,5 +5639,201 @@ check('heavier than a Continental Championships, lighter than the Worlds',
 eq('the abbreviation is the board\\u2019s code', levelAbbr('GAMES'), 'GMS');
 eq('and the board still draws that code', tierBadge('GAMES', 2026).text, 'GMS');
 eq('while the full name is the readable one', levelLabel('GAMES'), 'Continental Games');
+
+/* ============================ the Finals page ============================
+
+   The one page whose data is a committed file rather than a fetch, so unlike
+   every other block here this one reads `data/`, not `tests/fixtures/` — which
+   also means it runs in CI, where the fixtures are not.
+   ==================================================================== */
+
+console.log('=== the Finals files ===');
+
+const fn_path = y => path.join(HERE, '..', 'data', `finals-2026-${y}.json`);
+const fn_read = y => JSON.parse(fs.readFileSync(fn_path(y), 'utf8'));
+const fn_DRAWS = ['MS', 'WS', 'MD', 'WD', 'XD'];
+
+for (const fn_d of fn_DRAWS) {
+  check(`data/finals-2026-${fn_d}.json is there`, fs.existsSync(fn_path(fn_d)));
+}
+
+const fn_ms = reviveFinals(fn_read('MS'));
+const fn_wd = reviveFinals(fn_read('WD'));
+
+eq('the field is eight', fn_ms.competitors.length, FINALS_FIELD);
+eq('a singles competitor is one player', fn_ms.competitors[0].players.length, 1);
+eq('a doubles competitor is two', fn_wd.competitors[0].players.length, 2);
+check('every competitor carries a race rank',
+  fn_ms.competitors.every((c, i) => c.rank === i + 1));
+check('and the race points fall as the rank does',
+  fn_ms.competitors.every((c, i, all) => i === 0 || c.points <= all[i - 1].points));
+check('every player has a career', fn_ms.competitors.every(c =>
+  c.players.every(p => Array.isArray(p.seasons) && p.seasons.length > 0)));
+check('the file knows whether the draw is out',
+  typeof fn_ms.provisional === 'boolean');
+check('and names the event it is about', /Finals/i.test(fn_ms.event.name));
+
+/* ⚠️⚠️ **The revive must hand back `parseSeason`'s shape, not a near miss.**
+   Everything downstream — `gridGroup`, `seasonResults`, `positionInfo`,
+   `square` — was written against the Seasons page's tournaments, and a Finals
+   page holding a second, subtly different idea of what a tournament is would
+   be two codebases that happen to agree today. */
+const fn_packed = {
+  i: 5227, n: 'PETRONAS Malaysia Open 2026', c: 23,
+  s: '2026-01-06', e: '2026-01-11',
+  u: 'https://bwfworldtour.bwfbadminton.com/tournament/5227/petronas-malaysia-open-2026/',
+  d: [{ n: 'MS', p: 'R16', w: 1, l: 1 }],
+};
+const fn_one = reviveFinalsTmt(fn_packed);
+eq('the id comes back', fn_one.tournamentId, 5227);
+eq('the level is recomputed, never stored', fn_one.level, 'Super 1000');
+eq('the short name too', fn_one.short, 'Malaysia Open');
+eq('and the team flag', fn_one.team, false);
+eq('the draw keeps its placing', fn_one.draws[0].position, 'R16');
+eq('and its match record', `${fn_one.draws[0].win}-${fn_one.draws[0].lose}`, '1-1');
+eq('a raw draw name defaults to the canonical one', fn_one.draws[0].raw, 'MS');
+eq('an absolute url is left alone', fn_one.url, fn_packed.u);
+eq('a relative one is rebuilt',
+  reviveFinalsTmt({ ...fn_packed, u: 'tournament/5227/x/' }).url,
+  'https://bwfbadminton.com/tournament/5227/x/');
+eq('and no url at all stays empty',
+  reviveFinalsTmt({ ...fn_packed, u: undefined }).url, '');
+/* An end date equal to the start is dropped by the harvest to save the bytes,
+   so the revive has to put one back or `tournamentPhase` reads a blank. */
+eq('a missing end date falls back to the start',
+  reviveFinalsTmt({ ...fn_packed, e: undefined }).end, '2026-01-06');
+
+/* The revived tournament is the one `gridGroup` and the strip already know. */
+eq('gridGroup places the revived tournament', gridGroup(fn_one), 23);
+eq('and positionInfo reads its placing', positionInfo(fn_one.draws[0].position,
+  fn_one.draws[0], false).full, 'Round of 16');
+
+/* ---- the record ---- */
+
+console.log('=== the Finals record ===');
+
+const fn_tmt = (cat, draw, pos, w, l, name = 'Some Open 2026', start = '2026-03-01') => ({
+  tournamentId: Math.round(Math.random() * 1e9), name, short: name, cat,
+  level: levelLabel(cat), team: isTeamEvent(cat), start, end: start,
+  draws: [{ name: draw, raw: draw, position: pos, win: w, lose: l }],
+});
+
+const fn_set = [
+  fn_tmt(23, 'MS', '1st', 5, 0),
+  fn_tmt(24, 'MS', '2nd', 4, 1),
+  fn_tmt(25, 'MS', '3rd', 3, 1),
+  fn_tmt(26, 'MS', 'QF', 2, 1),
+  fn_tmt(27, 'MS', 'R16', 1, 1),
+  fn_tmt(23, 'MD', '1st', 5, 0),          // another discipline, not counted
+];
+const fn_r = finalsRecord(fn_set, 'MS', { today: '2026-11-30' });
+eq('tournaments played', fn_r.played, 5);
+eq('titles', fn_r.titles, 1);
+eq('lost finals', fn_r.finals, 1);
+eq('semi-finals', fn_r.semis, 1);
+eq('quarter-finals', fn_r.quarters, 1);
+eq('matches won', fn_r.wins, 15);
+eq('matches lost', fn_r.losses, 4);
+eq('and the denominator is their sum', fn_r.matches, 19);
+near('the rate is the one over the other', fn_r.rate, 15 / 19, 1e-12);
+eq('the first season', fn_r.first, 2026);
+
+/* ⚠️⚠️ **Both halves of the share, and never the rate alone.** The reader asked
+   for the numerator and the denominator: four from five and four hundred from
+   five hundred are the same rate and not the same claim. */
+check('nothing played is null, not nought',
+  finalsRecord([], 'MS', {}).rate === null);
+eq('and the denominator is nought', finalsRecord([], 'MS', {}).matches, 0);
+
+/* ⚠️ Team ties and junior events are out; the feeder circuit is in. A career
+   total that quietly dropped every Super 100 would disagree with BWF's own
+   page for no reason a reader could see. */
+const fn_tie = {
+  tournamentId: 1, name: 'BWF Thomas & Uber Cup Finals 2026', short: 'Thomas & Uber',
+  cat: 21, level: 'Team event', team: true, start: '2026-04-24', end: '2026-05-03',
+  draws: [{ name: 'SINGLES', raw: 'Singles', position: 'N/A', win: 4, lose: 1 }],
+};
+const fn_jr = fn_tmt(20, 'MS', '1st', 5, 0, 'BWF World Junior Championships 2026');
+const fn_jrDraw = fn_tmt(13, 'MS', '1st', 5, 0, 'Dutch Open 2026');
+fn_jrDraw.draws[0].raw = 'BS U19';
+eq('a team tie is not a tournament played',
+  finalsRecord([fn_tie], 'MS', {}).played, 0);
+eq('a junior event is not either',
+  finalsRecord([fn_jr], 'MS', {}).played, 0);
+eq('recognised by its draw as well as by its name',
+  finalsRecord([fn_jrDraw], 'MS', {}).played, 0);
+check('and isJunior says so on its own', isJunior(fn_jr) && isJunior(fn_jrDraw));
+eq('a Super 100 is counted',
+  finalsRecord([fn_tmt(27, 'MS', '1st', 5, 0)], 'MS', {}).played, 1);
+
+/* ⚠️⚠️ **Entered is not played.** BWF names the round a player is seeded into the
+   moment a draw is published, so next week's tournament arrives with a full
+   placing and an 0-0 record. Counting that as a first-round exit is how the
+   Seasons page once drew Akane YAMAGUCHI out of an event three days away. */
+const fn_soon = fn_tmt(23, 'MS', 'R32', 0, 0, 'Next Week Open 2026', '2026-12-20');
+const fn_sr = finalsRecord([fn_soon], 'MS', { today: '2026-11-30' });
+eq('an unstarted entry is not a tournament played', fn_sr.played, 0);
+eq('it is reported as still to come', fn_sr.entered, 1);
+eq('and it moves no match totals', fn_sr.matches, 0);
+
+/* ---- the scopes ---- */
+
+console.log('=== the Finals scopes ===');
+
+const fn_years = [2026, 2025, 2024, 2023, 2022].map(y => ({ year: y, tournaments: [] }));
+eq('the default is the season being concluded', FINALS_SCOPE_DEFAULT, 'season');
+eq('which is one row', finalsSeasons(fn_years, 'season', 2026).length, 1);
+eq('the last three is three', finalsSeasons(fn_years, 'last3', 2026).length, 3);
+eq('and the whole career is all of them',
+  finalsSeasons(fn_years, 'all', 2026).length, 5);
+eq('newest first, whichever is asked for',
+  finalsSeasons(fn_years, 'all', 2026)[0].year, 2026);
+eq('an unknown scope falls back to the narrowest', finalsScope('nonsense').key, 'season');
+check('every scope has a chip or is the season itself',
+  FINALS_SCOPES.every(sc => sc.key === 'season' ? sc.chip === null : !!sc.chip));
+/* ⚠️ The chips are `text-transform: capitalize` site-wide, so a label of more
+   than one plain word comes out as Title Case. */
+check('and no chip is two words',
+  FINALS_SCOPES.every(sc => !sc.chip || !/\s\w+\s/.test(sc.chip)),
+  FINALS_SCOPES.map(sc => sc.chip).join('|'));
+
+/* ---- a pair, which is not either half of it ---- */
+
+console.log('=== the Finals pair filter ===');
+
+const fn_pairC = fn_wd.competitors.find(c => c.players.length === 2);
+const fn_a = fn_pairC.players[0];
+const fn_b = fn_pairC.players[1];
+const fn_together = pairSeasons(fn_a.seasons, fn_b.seasons, 'WD');
+const fn_flat = ss => ss.flatMap(x => x.tournaments);
+const fn_own = finalsRecord(fn_flat(fn_a.seasons), 'WD', {}).played;
+const fn_both = finalsRecord(fn_flat(fn_together), 'WD', {}).played;
+check('a pair never played more than its first half did',
+  fn_both <= fn_own, `${fn_both} together, ${fn_own} alone`);
+check('and played something', fn_both > 0);
+check('every shared tournament is in both careers', fn_flat(fn_together).every(t =>
+  fn_flat(fn_b.seasons).some(x => String(x.tournamentId) === String(t.tournamentId))));
+/* ⚠️⚠️ **Agreement is the only partner evidence BWF ships.** It is exact for the
+   titles — no two pairs can both be the champion — and an approximation below
+   them, which is why this asserts on the titles rather than on the count. */
+const fn_titles = ss => fn_flat(ss).filter(t => {
+  const d = (t.draws || []).find(x => x.name === 'WD');
+  return d && String(d.position) === '1st';
+}).map(t => String(t.tournamentId)).sort();
+eq('the pair keeps every title both halves share',
+  fn_titles(fn_together).join(','),
+  fn_titles(fn_a.seasons).filter(id => fn_titles(fn_b.seasons).includes(id)).join(','));
+eq('an empty second career leaves nothing shared',
+  pairSeasons(fn_a.seasons, [], 'WD').length, 0);
+
+/* ⚠️ The strip and the table have to be built from one set, or the evidence on
+   the card disagrees with the number above it. Both go through the same three
+   tests, so this is the invariant worth pinning: the sum of what the strip
+   would draw is what the record counts. */
+const fn_drawn = fn_flat(fn_a.seasons).filter(t =>
+  !t.team && !isJunior(t) && (t.draws || []).some(d => d.name === 'WD'));
+const fn_rec = finalsRecord(fn_flat(fn_a.seasons), 'WD', {});
+eq('the strip draws exactly what the record counts',
+  fn_drawn.length, fn_rec.played + fn_rec.entered);
 
 process.exit(report());

@@ -36,6 +36,11 @@ for d in 1 2 3 4 5; do
   run node tools/harvest-winners.mjs --draw "$d"
 done
 run node tools/harvest-calendar.mjs
+# The Finals page's field and its sixty-four careers. `--near 30` is a guard,
+# not a nicety: these files are minified onto one line, so any change rewrites
+# two megabytes in the diff, and this harvests only in the window around the
+# event. Outside it the tool prints one line and exits 0.
+run node tools/harvest-finals.mjs --near 30
 
 echo ""
 if [ -n "${failed}" ]; then

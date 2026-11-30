@@ -651,11 +651,13 @@ check('the grid is shut until it is asked for',
   await b.ev(`document.getElementById('comparePage').hidden
     && !document.getElementById('seasonsPage').hidden`));
 
-/* Four pages, on a bar of their own. This was a segmented control in the corner
-   of the hero, which is where a setting goes. */
+/* Five pages, on a bar of their own. This was a segmented control in the corner
+   of the hero, which is where a setting goes. The Finals joined them on
+   30 Nov 2026, second, beside the tournament page as the other page about now. */
 const picks = await b.ev(`[...document.querySelectorAll('#pageNav [data-page]')]
   .map(b => b.dataset.page + (b.classList.contains('on') ? '*' : ''))`);
-eq('the nav offers every page by name', picks.join(' '), 'tmt seasons* compare winners');
+eq('the nav offers every page by name', picks.join(' '),
+  'tmt finals seasons* compare winners');
 eq('each one named at a size you can read',
   await b.ev(`Math.round(parseFloat(getComputedStyle(
     document.querySelector('#pageNav .tab .name')).fontSize))`), 16);
@@ -1722,11 +1724,13 @@ check('finals day at the Worlds loads', await openTmt('#pg=tmt&now=2026-08-23'))
 
 const navNow = await b.ev(`[...document.querySelectorAll('#pageNav [data-page]')]
   .map(b => b.dataset.page + (b.classList.contains('on') ? '*' : ''))`);
-eq('the nav says which page you are on', navNow.join(' '), 'tmt* seasons compare winners');
-check('the other three pages step aside',
+eq('the nav says which page you are on', navNow.join(' '),
+  'tmt* finals seasons compare winners');
+check('the other four pages step aside',
   await b.ev(`document.getElementById('seasonsPage').hidden
     && document.getElementById('comparePage').hidden
     && document.getElementById('winPage').hidden
+    && document.getElementById('finalsPage').hidden
     && !document.getElementById('tmtPage').hidden`));
 
 const pick = await b.ev('window.BST.tmt.pick()');
@@ -2461,7 +2465,7 @@ console.log('\n=== the winners page: one pyramid per season ===');
 eq('and the nav says so',
   await b.ev(`[...document.querySelectorAll('#pageNav [data-page]')]
     .map(b => b.dataset.page + (b.classList.contains('on') ? '*' : '')).join(' ')`),
-  'tmt seasons compare winners*');
+  'tmt finals seasons compare winners*');
 
 /* ⚠️ The year comes off `dataset.year`, not off the label's text: a season
    holding a title that was played in another calendar year carries a ⁕ in that
@@ -5332,6 +5336,225 @@ eq('and down stops at the semi-finals, never at one card',
 await b.ev('window.BST.tmt.clearStars()');
 await b.ev(`window.BST.tmt.bracket.view('oop')`);
 await b.until('window.BST.tmt.ready()', { timeout: 120000 });
+
+/* ============================ the Finals ============================
+
+   ⚠️ **The one page that fetches nothing.** Its field and its sixty-four careers
+   are a committed file per discipline, written by `tools/harvest-finals.mjs`,
+   so there is no fixture involved and no queue to wait on — which is itself
+   worth asserting, because the whole reason the page exists in this shape is
+   that fetching it live is 240 requests and over a minute.
+
+   ⚠️ The numbers move every time the harvest runs, so nothing here pins one.
+   What is pinned is the shape: the strip and the table are built from the same
+   three tests, so the squares a card draws and the "N played" above them must
+   be the same number, every card, every discipline.
+   ==================================================================== */
+
+console.log('\n=== the Finals ===');
+
+/* `now=` pinned so a placing that is still a round name reads the same in
+   December as it does in March — `positionInfo` turns on it. */
+await b.ev(`location.hash = '#pg=finals&now=2026-11-30'`);
+check('the Finals page opens',
+  await b.until('window.BST.finals.ready()', { timeout: 60000 }));
+eq('and the body says which page it is', await onPage(), 'finals');
+check('nothing is queued for BWF', await b.ev('window.BST.queueDepth()') === 0);
+check('no error reading the file', await b.ev('window.BST.finals.error()') === null);
+
+const finHead = await b.ev('window.BST.finals.head()');
+check('the heading names the event', /Finals/i.test(finHead.title), finHead.title);
+check('and says when and where', /December/.test(finHead.when), finHead.when);
+check('the badge says whether the draw is out',
+  ['Provisional', 'Drawn'].includes(finHead.badge), finHead.badge);
+check('the note says where the field came from',
+  /Race to Finals|as BWF drew it/.test(finHead.note), finHead.note);
+
+const finFile = await b.ev('window.BST.finals.file()');
+eq('eight competitors', finFile.competitors, 8);
+check('each with at least one career', finFile.seasons >= 8, String(finFile.seasons));
+
+const finCards = () => b.ev('window.BST.finals.cards()');
+let finC = await finCards();
+eq('eight cards', finC.length, 8);
+check('ranked one to eight', finC.every((c, i) => c.rank === i + 1),
+  finC.map(c => c.rank).join(','));
+check('every card names somebody', finC.every(c => c.who.length > 2));
+check('every card carries a face', finC.every(c => c.faces >= 1));
+check('and a record line', finC.every(c => /played/.test(c.records[0])));
+
+/* ⚠️⚠️ **The strip is the evidence for the number above it.** Both are built from
+   `finEntries` — this discipline, no team ties, no juniors — and a card whose
+   squares and whose total disagreed would be worse than either on its own. */
+/* ⚠️ Played *plus* still to come. An entry BWF has seeded but nobody has
+   played yet is drawn — it is a tournament in the season — and is deliberately
+   not counted as played, so the two numbers only add up when both are read. */
+const finPlayed = line => Number((line.match(/(\d+) played/) || [])[1])
+  + Number((line.match(/(\d+) to come/) || [0, 0])[1]);
+check('the squares drawn are the tournaments counted',
+  finC.every(c => c.squares === finPlayed(c.records[0])),
+  finC.map(c => `${c.who}: ${c.squares} drawn, ${finPlayed(c.records[0])} counted`).join(' | '));
+check('and every square is in the discipline on screen',
+  finC.every(c => c.draws.every(d => d === 'MS' || d === '')),
+  finC.flatMap(c => c.draws).join(','));
+check('one season by default', finC.every(c => c.years.length === 1),
+  finC.map(c => c.years.join('/')).join(' | '));
+
+/* ---- the chips ---- */
+
+const finChips = which => b.ev(`window.BST.finals.chips(${JSON.stringify(which)})`);
+const finModes = await finChips('Mode');
+eq('three readings offered', finModes.length, 3);
+check('Seasons is the one on', finModes.find(m => m.key === 'seasons').on);
+/* ⚠️ Present and disabled on purpose: the head-to-heads wait for BWF to draw
+   the groups, and a chip that says what is coming beats one that is not there. */
+check('head-to-head is offered and switched off',
+  finModes.find(m => m.key === 'h2h').off);
+check('and says why', /draws the groups/.test(finModes.find(m => m.key === 'h2h').title));
+/* ⚠️ `.seg` is `text-transform: capitalize`, so every chip label has to survive
+   it: "Head-to-head" drew as "Head-To-Head". */
+check('no chip label is more than two words',
+  (await finChips('Scope')).concat(finModes).every(c => c.label.split(' ').length <= 2),
+  (await finChips('Scope')).map(c => c.label).join('|'));
+
+/* ---- the record ---- */
+
+await b.ev(`window.BST.finals.chip('Mode', 'record')`);
+await b.wait(250);
+const finTable = await b.ev('window.BST.finals.table()');
+eq('a row per competitor', finTable.rows.length, 8);
+eq('eleven columns', finTable.head.length, 11);
+check('both halves of the share are columns of their own',
+  finTable.head.includes('Won') && finTable.head.includes('Matches')
+  && finTable.head.includes('Win rate'), finTable.head.join(','));
+/* ⚠️⚠️ There is no fourth place in badminton: both losing semi-finalists take a
+   bronze and BWF records both as 3rd. The reader asked for one; the table says
+   so instead of printing an empty column. */
+check('the placings stop at the semi-final',
+  finTable.head.includes('SF') && !finTable.head.includes('4th'),
+  finTable.head.join(','));
+check('the rate is a percentage', finTable.rows.every(r => /%$/.test(r[10])),
+  finTable.rows.map(r => r[10]).join(','));
+check('and its two numbers are beside it',
+  finTable.rows.every(r => Number(r[9]) === Number(r[7]) + Number(r[8])),
+  finTable.rows.map(r => `${r[7]}+${r[8]}=${r[9]}`).join(' '));
+
+const finRecs = await b.ev('window.BST.finals.records()');
+check('the model and the table agree on the titles',
+  finRecs.every((r, i) => String(r.titles) === finTable.rows[i][3]),
+  finRecs.map(r => r.titles).join(',') + ' vs ' + finTable.rows.map(r => r[3]).join(','));
+
+/* ---- the doubles, where a competitor is a pair ---- */
+
+await b.ev(`window.BST.finals.chip('Kind', 'MD')`);
+check('the men’s doubles file loads',
+  await b.until('window.BST.finals.ready()', { timeout: 60000 }));
+check('still nothing queued for BWF', await b.ev('window.BST.queueDepth()') === 0);
+check('the pair/player switch appears', (await b.ev('window.BST.finals.head()')).whoShown);
+const finPairRows = (await b.ev('window.BST.finals.table()')).rows;
+eq('eight pairs', finPairRows.length, 8);
+check('each named as two people', finPairRows.every(r => r[1].includes(' / ')),
+  finPairRows.map(r => r[1]).join(' | '));
+
+await b.ev(`window.BST.finals.chip('Who', 'each')`);
+await b.wait(250);
+const finEachRows = (await b.ev('window.BST.finals.table()')).rows;
+eq('and sixteen players', finEachRows.length, 16);
+/* ⚠️⚠️ A pair never played more than either half of it: the shared set is the
+   tournaments they *agree* on, which is the only partner evidence BWF ships. */
+check('a pair never played more than its players did',
+  finPairRows.every((r, i) => Number(r[2]) <= Number(finEachRows[i * 2][2])),
+  finPairRows.map((r, i) => `${r[2]}/${finEachRows[i * 2][2]}`).join(' '));
+await b.ev(`window.BST.finals.chip('Who', 'pair')`);
+
+/* ---- how far back ---- */
+
+await b.ev(`window.BST.finals.chip('Mode', 'seasons')`);
+await b.wait(300);
+const finOne = await finCards();
+await b.ev(`window.BST.finals.chip('Scope', 'all')`);
+await b.wait(600);
+const finAll = await finCards();
+check('the whole career is more seasons than this one',
+  finAll.every((c, i) => c.years.length >= finOne[i].years.length)
+  && finAll.some((c, i) => c.years.length > finOne[i].years.length),
+  finAll.map((c, i) => `${finOne[i].years.length}->${c.years.length}`).join(' '));
+check('and more squares with them',
+  finAll.every((c, i) => c.squares >= finOne[i].squares));
+/* ⚠️ The pair note only appears where the pair's row is shorter than a player's,
+   because that is the number it explains. Over a whole career at least one of
+   eight pairs has played apart. */
+check('a pair whose halves played apart says so',
+  finAll.some(c => /played as this pair/.test(c.note)),
+  finAll.map(c => c.note.slice(0, 40)).join(' | '));
+
+/* ---- the link ---- */
+
+const finHash = await b.ev('location.hash');
+check('the discipline travels in the link', /fd=MD/.test(finHash), finHash);
+check('and so does how far back', /fs=all/.test(finHash), finHash);
+check('the default reading does not', !/fm=/.test(finHash), finHash);
+
+/* ⚠️ Read back rather than trusted: a link is only a link if it reopens the
+   page it was copied from. */
+await b.ev(`location.hash = '#pg=finals&fd=WD&fm=record&fs=last3&now=2026-11-30'`);
+check('a link reopens on what it names',
+  await b.until(`window.BST.finals.ready()
+    && window.BST.finals.kind() === 'WD'
+    && window.BST.finals.mode() === 'record'
+    && window.BST.finals.scope() === 'last3'`, { timeout: 60000 }));
+eq('and draws the table it asked for',
+  (await b.ev('window.BST.finals.table()')).rows.length, 8);
+/* ⚠️ A disabled reading is not somewhere a link may send a reader. */
+await b.ev(`location.hash = '#pg=finals&fm=h2h&now=2026-11-30'`);
+await b.wait(400);
+eq('a link to a reading that is not ready falls back',
+  await b.ev('window.BST.finals.mode()'), 'seasons');
+
+/* ---- the keyboard ---- */
+
+await b.until('window.BST.finals.ready()', { timeout: 60000 });
+/* ⚠️ From somewhere outside the letter's own pair, because the double-tap is
+   a *cycle*: pressing M while already on the men's singles is what takes you to
+   the men's doubles. Starting on MS and expecting M to leave it there is the
+   test being wrong, not the page — the tournament and winners pages behave the
+   same way and say so. */
+await press('x');
+check('x is the mixed',
+  await b.until(`window.BST.finals.kind() === 'XD'`, { timeout: 60000 }));
+await press('m');
+check('m from elsewhere is the men’s singles',
+  await b.until(`window.BST.finals.kind() === 'MS'`, { timeout: 60000 }));
+await press('m');
+check('and m again the men’s doubles',
+  await b.until(`window.BST.finals.kind() === 'MD'`, { timeout: 60000 }));
+await press('m');
+check('a third press comes back round',
+  await b.until(`window.BST.finals.kind() === 'MS'`, { timeout: 60000 }));
+await press('r');
+eq('r is the record', await b.ev('window.BST.finals.mode()'), 'record');
+await press('e');
+eq('and e every tournament', await b.ev('window.BST.finals.mode()'), 'seasons');
+/* The same two keys as the honours bar and the era band, meaning the same
+   thing: up shows more. */
+await b.ev(`window.BST.finals.scope('season')`);
+await press('ArrowUp');
+eq('up shows more seasons', await b.ev('window.BST.finals.scope()'), 'last3');
+await press('ArrowUp');
+eq('and more again', await b.ev('window.BST.finals.scope()'), 'all');
+await press('ArrowUp');
+eq('stopping at the whole career', await b.ev('window.BST.finals.scope()'), 'all');
+await press('ArrowDown');
+eq('down shows fewer', await b.ev('window.BST.finals.scope()'), 'last3');
+
+/* ⚠️ Left and right walk the pages and the Finals sits second, but walking
+   left from here lands on the tournament page — which asks BWF what is on
+   *today*, and today is pinned to a date nobody recorded a day for. So the
+   order is asserted off the nav rather than by walking it. */
+const finTabs = await b.ev(`[...document.querySelectorAll('#pageNav [data-page]')]
+  .map(t => t.dataset.page)`);
+eq('the Finals sits second, beside the tournament page',
+  finTabs.join(','), 'tmt,finals,seasons,compare,winners');
 
 /* ============================ hygiene ============================ */
 

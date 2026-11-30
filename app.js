@@ -16,6 +16,7 @@ import {
   loadWorldRank, loadRaceRank, loadLastMatch, rankingFor,
   RANKING_CATEGORIES, queueDepth, loadSchedule, loadDayMatches, loadWinners,
   loadDrawList, loadDrawData, seasonsHeld, forgetSeasons, loadPodium,
+  loadFinals, flagUrl, ageOn,
 } from './api.js';
 import {
   positionInfo, tournamentRunning, tournamentPhase, fillFraction, drawForKind, dominantDraw, seasonKinds,
@@ -42,6 +43,8 @@ import {
   dominationRanking, rankMode, ranksSeasons, RANK_MODES, RANK_DEFAULT,
   COVID_SEASONS, isCovidSeason,
   bestScoreFloor, SCORE_FLOOR_MAX, SCORE_FLOOR_STEP,
+  finalsRecord, finalsSeasons, finalsScope, pairSeasons, isJunior, usableAvatar,
+  FINALS_SCOPES, FINALS_SCOPE_DEFAULT, FINALS_FIELD, DOUBLES_DRAWS,
 } from './model.js';
 import {
   drawPoster, posterLayout, drawScorePoster, scorePosterLayout, POSTER, TIER_RING,
@@ -204,7 +207,14 @@ function roundsFor(tmt, drawName) {
  * so a lighter event reads as more air around it — every tournament occupies an
  * equal share of the strip whatever it weighed.
  */
-function square(tmt, kind, preferred, label) {
+/**
+ * @param {object} [opts]
+ * @param {boolean} [opts.ladders]  `false` fills from the placing alone. The
+ *   Finals page has fetched no draw sheets — it fetches nothing — and asking
+ *   `roundsFor` there would read the Seasons page's own ladder store, which
+ *   belongs to whoever that page is showing and not to this tournament.
+ */
+function square(tmt, kind, preferred, label, opts = {}) {
   // A team tie has no individual position, but the player was there and won
   // matches. Showing it as an empty square is right; showing it as *the same*
   // empty square as "did not enter this discipline" is not, so it keeps its own
@@ -217,7 +227,7 @@ function square(tmt, kind, preferred, label) {
      live one. `todayStr()` honours `#now=`, so finals day is reachable without
      waiting for one. */
   const info = positionInfo(draw && draw.position, draw, tournamentPhase(tmt, todayStr()));
-  const rounds = draw ? roundsFor(tmt, draw.name) : null;
+  const rounds = draw && opts.ladders !== false ? roundsFor(tmt, draw.name) : null;
   const pct = Math.round(fillFraction(info, draw, rounds) * 100);
   const box = boxSize(tmt.cat, state.sized);
 
@@ -3499,13 +3509,432 @@ function renderViewPick() {
   });
 }
 
+/* ============================ the Finals ============================
+
+   The eight who qualified, per discipline, with everything already in hand.
+
+   ⚠️⚠️ **The one preloaded page.** Every other view fetches, and a career is one
+   request per season because nothing says which seasons a player competed in —
+   serialised 320ms apart out of respect for an API that rate-limits bursts.
+   Eight competitors is sixteen careers in the doubles: about 240 requests and
+   over a minute before the page is whole. So `tools/harvest-finals.mjs` walks
+   them offline and this page reads one file per discipline. Nothing here
+   touches BWF while a reader is on it.
+
+   ⚠️ **The race is not the field.** `rankId: 9` is the HSBC Race to Finals and
+   its top eight qualify, but on 30 Nov 2026 BWF had not drawn the groups and
+   withdrawals can still move the line. The file carries `provisional`, the page
+   prints it, and the next harvest clears it by itself once the draw is out.
+
+   ⚠️ **The strip and the numbers are the same set**, which is why the strip is
+   filtered to the one discipline and drops team ties and junior events: a card
+   whose squares and whose totals disagreed about what counts would be worse
+   than either on its own. See `finalsRecord` for what that set is and why.
+   ==================================================================== */
+
+/* ⚠️ Written down rather than read off the clock, because it is the season the
+   *harvest wrote*. A page that asked for `finals-2027-MS.json` on 1 January
+   would show an error where the 2026 Finals still is. Bump it with the harvest. */
+const FINALS_SEASON = 2026;
+
+const FIN_MODES = [
+  { key: 'seasons', label: 'Seasons', hint: 'every tournament, as the Seasons page draws it' },
+  { key: 'record', label: 'Record', hint: 'tournaments, placings and matches won' },
+  /* ⚠️ Present and disabled, which is deliberate. The reader asked for the
+     head-to-heads and then answered the question themselves — *"we don't know
+     yet which head-to-heads are important to look at"* — so it waits for the
+     draw. A chip that says what is coming is worth more than a chip that is not
+     there. */
+  /* ⚠️ "H2H" rather than "Head-to-head": `.seg` capitalizes every word it is
+     given, and the long form drew as "Head-To-Head". The tooltip says it in
+     full. */
+  { key: 'h2h', label: 'H2H', off: true,
+    hint: 'head-to-head — once BWF draws the groups and there is a matchup to be about' },
+];
+
+/* ⚠️ Doubles only, and not a filter: a pair is a different competitor from
+   either half of it. See `pairSeasons`. */
+const FIN_WHO = [
+  { key: 'pair', label: 'Pair', hint: 'the tournaments they played together' },
+  { key: 'each', label: 'Players', hint: 'each player’s own career, whoever they played with' },
+];
+
+const fin = {
+  kind: 'MS',
+  mode: 'seasons',
+  scope: FINALS_SCOPE_DEFAULT,
+  who: 'pair',
+  files: {},          // discipline -> the revived file
+  loading: {},
+  errors: {},
+};
+
+const finDoubles = () => DOUBLES_DRAWS.includes(fin.kind);
+const finFile = () => fin.files[fin.kind] || null;
+
+async function loadFinalsPage() {
+  const kind = fin.kind;
+  if (fin.files[kind] || fin.loading[kind]) { renderFinals(); return; }
+  fin.loading[kind] = true;
+  delete fin.errors[kind];
+  renderFinals();
+  try { fin.files[kind] = await loadFinals(kind, FINALS_SEASON); }
+  catch (e) { fin.errors[kind] = e.message || String(e); }
+  fin.loading[kind] = false;
+  /* ⚠️ The reader may have switched discipline while that was in flight, so
+     draw whatever is up *now* rather than assuming it is still this one. */
+  renderFinals();
+}
+
+/**
+ * The tournaments this page counts and draws, out of one career.
+ *
+ * One helper for both readings on purpose: the strip is the evidence for the
+ * numbers beside it, and the two must not be assembled from different sets.
+ * `finalsRecord` applies the same three tests.
+ */
+const finEntries = tmts => (tmts || []).filter(t =>
+  t && !t.team && !isJunior(t) && (t.draws || []).some(d => d.name === fin.kind));
+
+/**
+ * One competitor's seasons, in the discipline on screen.
+ *
+ * ⚠️ A pair is not either half of it. `pairSeasons` keeps the tournaments both
+ * players finished in the same place at — the only partner evidence BWF ships —
+ * which is exact for the titles and the lost finals and an approximation below
+ * them. Singles, and the "Each player" reading, are the player's own career
+ * whoever they played with.
+ */
+function finSets(c) {
+  const ps = c.players || [];
+  if (ps.length < 2 || fin.who !== 'pair') {
+    return ps.map(p => ({ player: p, seasons: p.seasons }));
+  }
+  return [{
+    player: ps[0],
+    pair: ps,
+    seasons: pairSeasons(ps[0].seasons, ps[1].seasons, fin.kind),
+  }];
+}
+
+/** The seasons a set shows, newest first, already filtered to the discipline. */
+function finRows(seasons) {
+  return finalsSeasons(seasons, fin.scope, FINALS_SEASON)
+    .map(s => ({ year: s.year, tournaments: finEntries(s.tournaments) }))
+    .filter(s => s.tournaments.length);
+}
+
+/** The numbers under a name, over whatever the scope admits. */
+function finRecordOf(seasons) {
+  const rows = finalsSeasons(seasons, fin.scope, FINALS_SEASON);
+  return finalsRecord(rows.flatMap(s => s.tournaments), fin.kind, { today: todayStr() });
+}
+
+const finPct = r => (r.rate == null ? '—' : `${(r.rate * 100).toFixed(1)}%`);
+
+/** A face, or the initials BWF has no photograph for. */
+function finFace(p) {
+  const flag = p.f ? flagUrl({ flag_name_svg: p.f }) : '';
+  /* ⚠️ Through `usableAvatar`, like every other face in the app: BWF ships
+     a `profile_male.jpg` placeholder and the odd `.tif`, and both draw as an
+     empty circle rather than as the initials they should fall back to. */
+  const face = usableAvatar(p.a);
+  return '<span class="finwho">'
+    + (face ? `<img class="avatar" src="${esc(face)}" alt="" loading="lazy">`
+      : `<span class="avatar init">${esc(faceInitials(p.n))}</span>`)
+    + (flag ? `<img class="flag" src="${esc(flag)}" alt="${esc(p.c || '')}">` : '')
+    + '</span>';
+}
+
+/** Who this competitor is: where they qualified, the faces, the names. */
+function finHead(c) {
+  const ps = c.players || [];
+  const ages = ps.map(p => ageOn(p.born)).filter(v => v != null);
+  const bits = [
+    [...new Set(ps.map(p => p.c).filter(Boolean))].join(' / '),
+    ages.join(' / '),
+    fin.kind,
+    c.points != null ? `${Math.round(c.points).toLocaleString()} race points` : '',
+  ].filter(Boolean);
+
+  return '<header class="finhead">'
+    + `<span class="finrank" title="place in the HSBC Race to Finals">${esc(String(c.rank))}</span>`
+    + `<span class="finfaces">${ps.map(finFace).join('')}</span>`
+    + `<div class="ident"><h3 class="who">${esc(ps.map(p => p.n).join(' / '))}</h3>`
+    + `<p class="meta"><span>${esc(bits.join(' · '))}</span></p></div></header>`;
+}
+
+/**
+ * The record as the line under a name.
+ *
+ * ⚠️ The match record reads `575–305`, not `65.3%` alone. The reader asked for
+ * the numerator and the denominator and was right to: four from five and four
+ * hundred from five hundred are the same rate and not the same claim.
+ */
+function finRecordLine(r) {
+  const bits = [
+    `${r.played} played`,
+    `${r.titles} won`,
+    `${r.finals} lost final${r.finals === 1 ? '' : 's'}`,
+    `${r.semis} semi${r.semis === 1 ? '' : 's'}`,
+    `${r.quarters} quarter${r.quarters === 1 ? '' : 's'}`,
+    `${r.wins}–${r.losses} matches (${finPct(r)})`,
+  ];
+  if (r.entered) bits.push(`${r.entered} to come`);
+  return `<p class="finrec">${esc(bits.join(' · '))}</p>`;
+}
+
+/**
+ * One competitor, as strips.
+ *
+ * The squares are the Seasons page's own `square`, with the draw ladder left
+ * out: nothing here has fetched a draw sheet, so a square fills from the placing
+ * alone — exactly as it does on the Seasons page before the ladders land.
+ */
+function finSeasonsCard(c) {
+  const kindOfDraw = finDoubles() ? 'doubles' : 'singles';
+  const body = finSets(c).map((set, i, all) => {
+    const rows = finRows(set.seasons);
+    const name = set.pair || all.length < 2 ? ''
+      : `<p class="finsub">${esc(set.player.n)}</p>`;
+    const strips = rows.map(s => {
+      const labels = seasonLabels(s.tournaments);
+      const squares = s.tournaments
+        .map((t, j) => square(t, kindOfDraw, fin.kind, labels[j], { ladders: false }))
+        .join('');
+      return `<section class="srow" data-year="${s.year}">`
+        + `<div class="yr">${s.year}<span class="cnt">${s.tournaments.length}</span></div>`
+        + `<div class="season">${squares}</div></section>`;
+    }).join('');
+    return name + finRecordLine(finRecordOf(set.seasons))
+      + (set.pair ? finPairNote(c) : '')
+      + (strips || `<p class="gnote">No ${esc(fin.kind)} here in these seasons.</p>`);
+  }).join('');
+
+  return `<section class="fincard" data-rank="${esc(String(c.rank))}">`
+    + finHead(c) + `<div class="finstrips">${body}</div></section>`;
+}
+
+/**
+ * Why a pair's row can be shorter than either player's.
+ *
+ * ⚠️ Said on the card rather than in a footnote, because the number it explains
+ * is on the card: a pair who played eighteen events between them and fifteen
+ * together is two different claims, and the reader has to be able to see which
+ * one they are reading. Scoped to what is on screen, not to the whole career.
+ */
+function finPairNote(c) {
+  const ps = c.players;
+  const scoped = p => finRecordOf(p.seasons).played;
+  const together = finRecordOf(pairSeasons(ps[0].seasons, ps[1].seasons, fin.kind)).played;
+  const own = ps.map(scoped);
+  if (Math.max(...own) <= together) return '';
+  return `<p class="finnote">${esc(`${together} of these were played as this pair`
+    + ` — ${ps.map((p, i) => `${p.n} played ${own[i]}`).join(', ')}.`
+    + ' BWF records no partner at all, so a shared tournament is one they both'
+    + ' finished in the same place at: exact for titles and lost finals, a guess'
+    + ' below them.')}</p>`;
+}
+
+/** Every competitor, as one table. */
+function finRecordTable(file) {
+  /* ⚠️⚠️ **"Won" is BWF's counter, and a bye is in it.** Checked on
+     30 Nov 2026 against `tournaments/day-matches` — a different endpoint, which
+     hands over the matches themselves rather than a total: across all sixty-four
+     careers this season the two agree exactly except for **94 wins**, every one
+     of them a round the player was seeded past. Losses agree everywhere. See
+     `tools/check-finals.mjs`, which is how that was measured and how it stays
+     measurable. The header says so on hover rather than silently. */
+  const head = [
+    ['#', 'where they stand in the HSBC Race to Finals'],
+    ['Competitor', ''],
+    ['Played', 'tournaments entered in this discipline, team ties and junior events aside'],
+    ['1st', 'titles'],
+    ['2nd', 'lost finals'],
+    ['SF', 'semi-finals — both losing semi-finalists record 3rd, so there is no 4th'],
+    ['QF', 'quarter-finals'],
+    ['Won', 'matches won, as BWF counts them — a bye counts as a win'],
+    ['Lost', 'matches lost'],
+    ['Matches', 'the denominator of the rate beside it'],
+    ['Win rate', 'won ÷ played, with both numbers beside it'],
+  ];
+  const rows = [];
+  for (const c of file.competitors) {
+    for (const set of finSets(c)) {
+      const r = finRecordOf(set.seasons);
+      const who = set.pair ? set.pair.map(p => p.n).join(' / ') : set.player.n;
+      rows.push('<tr>'
+        + `<td class="num">${esc(String(c.rank))}</td>`
+        + `<td class="fwho">${esc(who)}</td>`
+        + `<td class="num">${r.played}</td>`
+        + `<td class="num strong">${r.titles}</td>`
+        + `<td class="num">${r.finals}</td>`
+        + `<td class="num">${r.semis}</td>`
+        + `<td class="num">${r.quarters}</td>`
+        + `<td class="num">${r.wins}</td>`
+        + `<td class="num">${r.losses}</td>`
+        + `<td class="num">${r.matches}</td>`
+        + `<td class="num strong" title="${esc(`${r.wins} of ${r.matches}`)}">`
+        + `${esc(finPct(r))}</td></tr>`);
+    }
+  }
+  return '<table class="fintab"><thead><tr>'
+    + head.map(([h, why], i) => `<th${i > 1 ? ' class="num"' : ''}`
+      + (why ? ` title="${esc(why)}"` : '') + `>${esc(h)}</th>`).join('')
+    + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+}
+
+/* ⚠️⚠️ **There is no fourth place**, and it is said on the page because the
+   reader asked for one. Both losing semi-finalists take a bronze and BWF
+   records both as `"3rd"`, so a fourth column would be empty every week — the
+   only exception is a Games with a bronze play-off, which is still a `"3rd"`
+   placing on the loser's own row. */
+const FIN_SCOPE_WHY = {
+  record: 'A semi-final is as deep as the placings go: both losing semi-finalists'
+    + ' take a bronze and BWF records both as 3rd, so there is no fourth place to'
+    + ' count. Win rate is the two numbers beside it, not a third figure — and'
+    + ' those two are BWF’s own per-draw totals, in which a round a player was'
+    + ' seeded past counts as a win.',
+  seasons: 'One square per tournament in this discipline, filled by how far they'
+    + ' got and sized by what the event was worth — the Seasons page’s own strip.',
+};
+
+function renderFinKinds() {
+  $('finKind').innerHTML = RANKING_CATEGORIES.map(c =>
+    `<button type="button" class="seg${c.code === fin.kind ? ' on' : ''}"`
+    + ` data-finkind="${c.code}" aria-pressed="${c.code === fin.kind}"`
+    + ` title="${esc(c.label)}">${esc(c.code)}</button>`).join('');
+}
+
+function renderFinModes() {
+  $('finMode').innerHTML = FIN_MODES.map(m =>
+    `<button type="button" class="seg${m.key === fin.mode ? ' on' : ''}"`
+    + ` data-finmode="${m.key}" aria-pressed="${m.key === fin.mode}"`
+    + (m.off ? ' disabled' : '')
+    + ` title="${esc(m.hint)}">${esc(m.label)}</button>`).join('');
+}
+
+function renderFinScope() {
+  $('finScope').innerHTML = FINALS_SCOPES.map(s =>
+    `<button type="button" class="seg${s.key === fin.scope ? ' on' : ''}"`
+    + ` data-finscope="${s.key}" aria-pressed="${s.key === fin.scope}"`
+    + ` title="${esc(s.label)}">`
+    + `${esc(s.chip || String(FINALS_SEASON))}</button>`).join('');
+}
+
+function renderFinWho() {
+  const wrap = $('finWho');
+  wrap.hidden = !finDoubles();
+  if (wrap.hidden) return;
+  wrap.innerHTML = FIN_WHO.map(w =>
+    `<button type="button" class="seg${w.key === fin.who ? ' on' : ''}"`
+    + ` data-finwho="${w.key}" aria-pressed="${w.key === fin.who}"`
+    + ` title="${esc(w.hint)}">${esc(w.label)}</button>`).join('');
+}
+
+function renderFinals() {
+  if (page !== 'finals') return;
+  renderFinKinds();
+  renderFinModes();
+  renderFinScope();
+  renderFinWho();
+
+  const file = finFile();
+  const ev = file && file.event;
+  /* ⚠️ `.label`. `tidyTmtName` returns `{label, sponsor}` — the sponsor is kept
+     apart so a strip can hand it back only where two squares would otherwise
+     read the same — and the whole object stringifies to "[object Object]",
+     which is what the page's heading said on the first run. */
+  $('finTitle').textContent = ev && ev.name ? tidyTmtName(ev.name).label : 'Finals';
+  $('finWhen').textContent = ev
+    ? [`${prettyDay(ev.start)} – ${prettyDay(ev.end)}`, ev.location].filter(Boolean).join(' · ')
+    : '';
+
+  const badge = $('finState');
+  badge.hidden = !file;
+  badge.textContent = !file ? '' : file.provisional ? 'Provisional' : 'Drawn';
+  badge.title = file && file.provisional
+    ? 'BWF has not published the draw, so this is the top of the race rather than the field'
+    : 'BWF has published the draw';
+
+  $('finNote').textContent = !file ? ''
+    : (file.provisional
+      ? `The top ${FINALS_FIELD} of the HSBC Race to Finals as it stood on `
+        + `${prettyDay(file.generated)} — BWF has not drawn the groups yet, so`
+        + ` withdrawals can still move the line. ${FIN_SCOPE_WHY[fin.mode] || ''}`
+      : `The field as BWF drew it, harvested ${prettyDay(file.generated)}. `
+        + (FIN_SCOPE_WHY[fin.mode] || ''));
+
+  const body = $('finBody');
+  if (fin.errors[fin.kind]) {
+    body.innerHTML = `<p class="gnote error">${esc(fin.errors[fin.kind])}</p>`;
+    return;
+  }
+  if (!file) {
+    body.innerHTML = '<p class="gnote">Reading the harvested field…</p>';
+    return;
+  }
+  body.innerHTML = fin.mode === 'record'
+    ? finRecordTable(file)
+    : file.competitors.map(finSeasonsCard).join('');
+}
+
+function setFinKind(code) {
+  if (!RANKING_CATEGORIES.some(c => c.code === code) || code === fin.kind) return;
+  fin.kind = code;
+  writeHash();
+  loadFinalsPage();
+}
+
+function setFinMode(key) {
+  const m = FIN_MODES.find(x => x.key === key);
+  if (!m || m.off || m.key === fin.mode) return;
+  fin.mode = m.key;
+  renderFinals();
+  writeHash();
+}
+
+function setFinScope(key) {
+  const next = finalsScope(key).key;
+  if (next === fin.scope) return;
+  fin.scope = next;
+  renderFinals();
+  writeHash();
+}
+
+function setFinWho(key) {
+  if (!FIN_WHO.some(w => w.key === key) || key === fin.who) return;
+  fin.who = key;
+  renderFinals();
+  writeHash();
+}
+
+$('finKind').addEventListener('click', e => {
+  const b = e.target.closest('[data-finkind]');
+  if (b) setFinKind(b.dataset.finkind);
+});
+$('finMode').addEventListener('click', e => {
+  const b = e.target.closest('[data-finmode]');
+  if (b) setFinMode(b.dataset.finmode);
+});
+$('finScope').addEventListener('click', e => {
+  const b = e.target.closest('[data-finscope]');
+  if (b) setFinScope(b.dataset.finscope);
+});
+$('finWho').addEventListener('click', e => {
+  const b = e.target.closest('[data-finwho]');
+  if (b) setFinWho(b.dataset.finwho);
+});
+
 /* The pages, one at a time. `grid.open` stays as the compare page's own flag —
    a great deal of the grid keys off it — but which page is up lives here. */
 /* ⚠️ **The order on screen**, because left and right walk this list and a
    keyboard walk that disagreed with the tabs would be a second arrangement to
    learn. Tournament leads: it is the one page that answers something without
-   being told who to look at. */
-const PAGES = ['tmt', 'seasons', 'compare', 'winners'];
+   being told who to look at.
+   ⚠️ The Finals sits second, beside it, as the other page about *now* — and
+   deliberately not last despite being the temporary one. */
+const PAGES = ['tmt', 'finals', 'seasons', 'compare', 'winners'];
 let page = 'seasons';
 
 /* ⚠️ Stamped here as well as in `showPage`, and it is not belt and braces.
@@ -3525,11 +3954,13 @@ function showPage(name) {
   $('comparePage').hidden = page !== 'compare';
   $('tmtPage').hidden = page !== 'tmt';
   $('winPage').hidden = page !== 'winners';
+  $('finalsPage').hidden = page !== 'finals';
   // Read by the stylesheet to put away the controls that only govern the strip.
   document.body.dataset.page = page;
   if (page === 'compare') renderGrid();
   if (page === 'tmt') { renderTmt(); loadTournament(); startLive(); }
   if (page === 'winners') loadWinnersPage();
+  if (page === 'finals') loadFinalsPage();
   renderViewPick();
   writeHash();
 }
@@ -4329,6 +4760,31 @@ function runHotkey(key) {
       return true;
     }
     return cycleDiscipline(key);
+  }
+
+  if (page === 'finals') {
+    /* The same double-tap the tournament and winners pages use: M is the men's
+       singles and M again is the men's doubles. Every discipline is always
+       there, unlike the tournament page, so nothing has to be filtered out. */
+    if (DISCIPLINE_KEY[key]) {
+      const options = DISCIPLINE_KEY[key];
+      setFinKind(options[(options.indexOf(fin.kind) + 1) % options.length]);
+      return true;
+    }
+    if (key === 'r') { setFinMode('record'); return true; }
+    // ⚠️ Not S: the seasons *view* is what this page opens on, and S is already
+    // the Superseries era and the starred filter elsewhere. E for "every
+    // tournament", which is the word the chip's own tooltip uses.
+    if (key === 'e') { setFinMode('seasons'); return true; }
+    /* The same two keys as the honours bar and the era bar, doing the same
+       thing: **up shows more**. More here is more seasons, so up walks towards
+       the whole career rather than towards this one. */
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      setFinScope(stepIn(FINALS_SCOPES.map(s => s.key), fin.scope,
+        key === 'ArrowUp' ? 1 : -1));
+      return true;
+    }
+    return false;
   }
 
   if (page === 'winners') {
@@ -5375,6 +5831,14 @@ function readHash() {
      matters, so a pinned competitor who only exists in a continent this link
      switched off is dropped by the board's own stale-pick check. */
   win.confs = h.has('wc') ? confKeys((h.get('wc') || '').split('.')) : CONF_DEFAULT.slice();
+  /* The Finals page's three. All set unconditionally, like the grid's view and
+     the board's chips: each has a real default, so a link without them is
+     claiming the default rather than saying nothing about it. A disabled mode
+     in a link is ignored — `h2h` is not a view anybody can be sent to yet. */
+  fin.kind = RANKING_CATEGORIES.some(c => c.code === h.get('fd')) ? h.get('fd') : 'MS';
+  fin.mode = FIN_MODES.some(m => m.key === h.get('fm') && !m.off) ? h.get('fm') : 'seasons';
+  fin.scope = h.has('fs') ? finalsScope(h.get('fs')).key : FINALS_SCOPE_DEFAULT;
+  fin.who = FIN_WHO.some(w => w.key === h.get('fw')) ? h.get('fw') : 'pair';
   // `g=1` is what the compare page was called when it was a modal, and links
   // carrying it are still out there.
   wantPage = h.get('pg') || (h.get('g') === '1' ? 'compare' : 'seasons');
@@ -5402,6 +5866,9 @@ function applyGridHash() {
   // the date the whole page is reasoned from.
   else if (page === 'tmt') loadTournament();
   else if (page === 'winners') loadWinnersPage();
+  // The same for the Finals: the hash may have moved the discipline, which is a
+  // different file.
+  else if (page === 'finals') loadFinalsPage();
 }
 
 function writeHash() {
@@ -5449,6 +5916,17 @@ function writeHash() {
   // tournament, so it stays in localStorage. Whether the page is filtered to
   // them is a view of it, and travels.
   if (page === 'tmt' && tmt.starredOnly) p.set('so', '1');
+  /* The Finals page's three, each only when it is not the default — which is
+     what every other control on every other page does, and what keeps a link to
+     the page it opens on down to `#pg=finals`. */
+  if (page === 'finals') {
+    if (fin.kind !== 'MS') p.set('fd', fin.kind);
+    if (fin.mode !== 'seasons') p.set('fm', fin.mode);
+    if (fin.scope !== FINALS_SCOPE_DEFAULT) p.set('fs', fin.scope);
+    // Only where it does anything: the reading is the pair's in the singles
+    // whatever this says, and a link carrying it there would be noise.
+    if (finDoubles() && fin.who !== 'pair') p.set('fw', fin.who);
+  }
   // Which discipline is what the page is *about*, so it travels. The tile size
   // is a viewing preference and stays in localStorage.
   if (page === 'winners' && win.kind !== 'MS') p.set('wk', win.kind);
@@ -5755,6 +6233,89 @@ window.BST = {
       })),
       foot: (m.querySelector('.match-foot') || {}).textContent || '',
     })),
+  },
+
+  /* The Finals page. It fetches nothing from BWF, so there is no queue to wait
+     on: the only asynchrony is the one file per discipline, and `ready` is
+     whether it has landed — or failed, which is also an answer. */
+  finals: {
+    state: fin,
+    season: () => FINALS_SEASON,
+    show: () => showPage('finals'),
+    ready: () => !fin.loading[fin.kind]
+      && (!!fin.files[fin.kind] || !!fin.errors[fin.kind]),
+    error: () => fin.errors[fin.kind] || null,
+    kind: k => (k == null ? fin.kind : (setFinKind(k), fin.kind)),
+    mode: m => (m == null ? fin.mode : (setFinMode(m), fin.mode)),
+    scope: s => (s == null ? fin.scope : (setFinScope(s), fin.scope)),
+    who: w => (w == null ? fin.who : (setFinWho(w), fin.who)),
+    /** What the file says, without handing a suite two megabytes of careers. */
+    file: () => {
+      const f = finFile();
+      return f ? {
+        generated: f.generated, season: f.season, draw: f.draw,
+        provisional: !!f.provisional,
+        event: f.event ? { ...f.event } : null,
+        competitors: f.competitors.length,
+        players: f.competitors.reduce((n, c) => n + c.players.length, 0),
+        seasons: f.competitors.reduce((n, c) =>
+          n + c.players.reduce((m, p) => m + p.seasons.length, 0), 0),
+      } : null;
+    },
+    /** The numbers, from the model rather than off the table. */
+    records: () => (finFile() || { competitors: [] }).competitors.flatMap(c =>
+      finSets(c).map(set => ({
+        rank: c.rank,
+        who: set.pair ? set.pair.map(p => p.n).join(' / ') : set.player.n,
+        pair: !!set.pair,
+        ...finRecordOf(set.seasons),
+      }))),
+    /** Every card as drawn, which is what the reader can actually see. */
+    cards: () => [...document.querySelectorAll('.fincard')].map(card => ({
+      rank: Number(card.dataset.rank),
+      who: (card.querySelector('.who') || {}).textContent || '',
+      meta: (card.querySelector('.meta') || {}).textContent || '',
+      faces: card.querySelectorAll('.finwho').length,
+      flags: card.querySelectorAll('.finwho .flag').length,
+      records: [...card.querySelectorAll('.finrec')].map(p => p.textContent),
+      note: (card.querySelector('.finnote') || {}).textContent || '',
+      years: [...card.querySelectorAll('.srow')].map(r => Number(r.dataset.year)),
+      squares: card.querySelectorAll('.sq').length,
+      /* Every square's level badge, so a suite can say the strip is really
+         filtered to the one discipline rather than trusting the count. */
+      draws: [...new Set([...card.querySelectorAll('.sq')]
+        .map(sq => (sq.getAttribute('title') || '').split('\n')[2] || ''))]
+        .map(s => s.split(' — ')[0]),
+    })),
+    /** The table, read back off the DOM. */
+    table: () => ({
+      head: [...document.querySelectorAll('.fintab th')].map(t => t.textContent),
+      rows: [...document.querySelectorAll('.fintab tbody tr')].map(r =>
+        [...r.children].map(c => c.textContent)),
+    }),
+    /** Each chip row as drawn: a control whose state cannot be seen is not one. */
+    chips: which => [...document.querySelectorAll(`#fin${which} .seg`)].map(c => ({
+      key: c.dataset.finkind || c.dataset.finmode || c.dataset.finscope || c.dataset.finwho,
+      label: c.textContent.trim(),
+      on: c.classList.contains('on'),
+      pressed: c.getAttribute('aria-pressed') === 'true',
+      off: c.disabled,
+      title: c.getAttribute('title') || '',
+    })),
+    chip: (which, key) => {
+      const c = [...document.querySelectorAll(`#fin${which} .seg`)].find(x =>
+        (x.dataset.finkind || x.dataset.finmode || x.dataset.finscope
+          || x.dataset.finwho) === key);
+      if (c) c.click();
+      return { kind: fin.kind, mode: fin.mode, scope: fin.scope, who: fin.who };
+    },
+    head: () => ({
+      title: $('finTitle').textContent,
+      when: $('finWhen').textContent,
+      badge: $('finState').hidden ? '' : $('finState').textContent,
+      note: $('finNote').textContent,
+      whoShown: !$('finWho').hidden,
+    }),
   },
 
   /* The winners' pyramid and the band under it. The bars are placed at

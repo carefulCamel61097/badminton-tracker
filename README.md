@@ -117,14 +117,18 @@ one click for all of them. Which ones those are is *derived*: a level stays on i
 holds is a senior individual event — category 1 alone holds the 2017 World Championships, two
 Asian Championships, the Asian Games and the Commonwealth Games as well as junior events.
 
-## Four pages
+## Five pages
 
-**Tournament**, **Seasons**, **Compare** and **Winners**, on a tab bar under the player's
-name, and in that order on purpose (10 Oct 2026). Tournament leads because it is the one
-page that is about *now* rather than about a player you have to go and find, so it answers
-something the moment it opens; the other three run from the narrowest question to the widest
-— one career, two careers, everybody. Left and right walk the same order, because a keyboard
+**Tournament**, **Finals**, **Seasons**, **Compare** and **Winners**, on a tab bar under the
+player's name, and in that order on purpose (10 Oct 2026). Tournament leads because it is the
+one page that is about *now* rather than about a player you have to go and find, so it answers
+something the moment it opens; the rest run from the narrowest question to the widest — one
+career, two careers, everybody. Left and right walk the same order, because a keyboard
 arrangement that disagreed with the one on screen would be a second thing to learn.
+
+⚠️ **Finals sits second, beside Tournament** (30 Nov 2026), as the other page about *now* —
+and deliberately not last despite being the temporary one. It is also the only page that is
+**preloaded**: see [The Finals](#the-finals).
 
 ⚠️ **Winners opens on its Year view** (20 Oct 2026), which draws the current season rather
 than twenty of them: it is the only one of that page's four views that answers something the
@@ -135,8 +139,96 @@ every link the page makes from the pyramid.
 Seasons is the strip and is still where a player link lands. Compare holds the grid and the
 honours board, either of them for one player or two, and when there is only one it draws an
 empty dashed seat beside them — a page called Compare should look like one before anybody has
-been chosen. Tournament and Winners are not about a player at all and work before you have
-searched for anybody.
+been chosen. Tournament, Finals and Winners are not about a player at all and work before you
+have searched for anybody.
+
+## The Finals
+
+The eight who qualified for the season-ending World Tour Finals, per discipline, with
+everything already in hand.
+
+This is the only page in the app that **fetches nothing**. Every other view asks BWF as you
+read it; this one reads `data/finals-<season>-<draw>.json`, written offline by
+`tools/harvest-finals.mjs` and committed.
+
+⚠️⚠️ **Why it has to be that way.** A career is one `vue-player-tournaments` request per
+season — nothing says which seasons a player competed in, so the only way to find out is to
+ask — and `api.js` serialises every request 320ms apart out of respect for an API that
+rate-limits bursts. Eight competitors is **sixteen careers** in the doubles, each up to twenty
+seasons: about **240 requests and over a minute** before the page is whole. The Seasons page
+still fetches live for whoever you search for. This is the one view whose subjects are known
+in advance, which is exactly what makes preloading possible at all.
+
+### Two toggles, and a third waiting
+
+**Discipline** picks one of the five. **Seasons / Record** picks what you are shown of them.
+A third, **H2H**, is on screen and disabled: the head-to-heads wait for BWF to publish the
+draw, because until there is a matchup there is no way to know which of the twenty-eight
+pairings in a discipline are worth putting in front of anybody. A chip that says what is
+coming is worth more than a chip that is not there.
+
+**Seasons** is the Seasons page's own strip, one card per competitor, filtered to the
+discipline on screen. **Record** is the same competitors as a table: tournaments played, then
+1st, 2nd, SF and QF, then matches won, matches lost, the total, and the rate.
+
+A third chip row says **how far back** — this season, the last three, or the whole career.
+This season by default: eight competitors with twenty seasons each is a hundred and sixty
+strips, which is not a page, and the season being concluded is what the Finals is about.
+
+### The race is not the field
+
+⚠️⚠️ Until BWF publishes the draw, the eight are the top of the **HSBC Race to Finals**
+(`rankId: 9`), not the field. The top eight qualify, but withdrawals move the line and the
+groups are not out. The page says **Provisional** and dates the standing it is showing; the
+next harvest clears the flag by itself once `vue-tournament-draws` answers for the event.
+
+### A pair is not either half of it
+
+In the doubles a competitor is a partnership, and BWF ships **no partner at all**. The only
+evidence there is, is agreement: two players who finished in the same place at the same
+tournament in the same draw were almost certainly in the same pair. That is exact for the
+titles and the lost finals — no two pairs can both be the champion — and an approximation
+below them, so the card says how many of the player's own tournaments were played together
+and how many were not. **Pair / Players** switches between the two readings.
+
+### What the numbers count, and what they do not
+
+**Played** is every tournament the competitor entered in that discipline, down to Super 100
+and the feeder circuit. Team ties are out — a tie carries no individual placing, BWF returns
+`"N/A"` — and so are junior events. Everything else is in: a career total that quietly dropped
+every Super 100 would disagree with BWF's own page for no reason a reader could see.
+
+⚠️⚠️ **There is no fourth place in badminton.** The reader asked for one. Both losing
+semi-finalists take a bronze and BWF records both as `"3rd"`, so a fourth column would be
+empty every week; the only exception is a Games with a bronze play-off, and the loser of that
+is still `"3rd"` on their own row. So the placings stop at the semi-final and the page says
+why.
+
+⚠️ **An entry is not a tournament played.** BWF names the round a player is seeded into the
+moment a draw is published, so next week's event arrives with a full placing and an 0-0
+record. Those are reported separately, as *to come*.
+
+⚠️⚠️ **A bye counts as a win, because BWF counts it as one.** The match totals are BWF's own
+per-draw `match_win` / `match_lose`. Checked on 30 Nov 2026 against `tournaments/day-matches`
+— a different endpoint, which hands over the matches themselves rather than a total — the two
+agree exactly on all sixty-four 2026 careers **except for 94 wins, every one of them a round
+the player was seeded past**. Losses agree everywhere. `tools/check-finals.mjs` is how that
+was measured and how it stays measurable.
+
+### Held against the other two sources
+
+The reader asked for it checked both ways, and it was (30 Nov 2026).
+
+Against **BWF**: exactly, by construction and by the independent count above. The figures on
+this page are BWF's figures.
+
+Against **badmintonranks.com**: close, and not the same, because it is not counting the same
+events. Christo POPOV's men's singles reads 349–140 there and 346–126 here with juniors
+included; CHOU Tien Chen's reads 626–353 there and 575–305 here. The gap is in one direction
+every time — they hold more. `vue-player-tournaments` is BWF's own list of what a player
+entered and it begins in 2007; badmintonranks carries national championships, pre-2007
+seasons and events BWF never listed, and counts an individual title that BWF's own record does
+not. Neither is wrong. They answer different questions, and this page answers BWF's.
 
 ## The grid
 
@@ -1487,13 +1579,16 @@ never a hidden feature — and each page's own keys are printed under its notes.
 
 | | |
 |---|---|
-| <kbd>←</kbd> <kbd>→</kbd> | move between Seasons, Compare, Tournament and Winners (wrapping) |
+| <kbd>←</kbd> <kbd>→</kbd> | move between Tournament, Finals, Seasons, Compare and Winners (wrapping) |
 | **Seasons** | <kbd>↑</kbd> <kbd>↓</kbd> the level chips — up adds the highest that is off, down drops the lowest that is on |
 | **Compare** | <kbd>G</kbd> grid · <kbd>H</kbd> honours · <kbd>W</kbd> World Tour names · <kbd>S</kbd> Superseries names |
 | **Compare** | <kbd>↑</kbd> <kbd>↓</kbd> the QF+ / SF+ / F+ / W bar on the honours board, and the level chips on the grid |
 | **Tournament** | <kbd>O</kbd> order of play · <kbd>B</kbd> bracket · <kbd>S</kbd> starred only |
 | **Tournament** | <kbd>↑</kbd> <kbd>↓</kbd> the day, or — in the bracket — how much of the draw |
 | **Tournament** | <kbd>M</kbd> <kbd>W</kbd> <kbd>X</kbd> the discipline; press again for that gender's doubles |
+| **Finals** | <kbd>E</kbd> every tournament · <kbd>R</kbd> the record table |
+| **Finals** | <kbd>M</kbd> <kbd>W</kbd> <kbd>X</kbd> the discipline; press again for that gender's doubles |
+| **Finals** | <kbd>↑</kbd> <kbd>↓</kbd> how far back — up shows more seasons |
 | **Winners** | <kbd>Y</kbd> year · <kbd>B</kbd> board · <kbd>S</kbd> score · <kbd>C</kbd> career · <kbd>E</kbd> the dominance band |
 | **Winners** | on the Year view: the season menu and the tier chips · on the score: <kbd>T</kbd> total · <kbd>P</kbd> peak · <kbd>N</kbd> best seasons |
 | **Winners** | <kbd>M</kbd> <kbd>W</kbd> <kbd>X</kbd> the discipline; press again for that gender's doubles |
@@ -1611,6 +1706,40 @@ not another is a hole in the other. That is how four of five Olympic golds were 
 from the doubles boards, and how a 2010 Super Series title was found missing from all five.
 Its blind spot is stated on the tin: a tournament missing from *every* file cannot be seen.
 
+### The Finals' field and its careers
+
+`data/finals-<season>-<draw>.json` — one per discipline — holds the eight competitors of the
+season-ending Finals and **their whole careers**, so the page can draw sixty-four of them
+without a single request. See [The Finals](#the-finals) for why.
+
+```sh
+node tools/harvest-finals.mjs                 all five disciplines, this season
+node tools/harvest-finals.mjs --draw MD       one of them
+node tools/harvest-finals.mjs --field         the standings only, careers kept
+node tools/harvest-finals.mjs --season 2027   a season other than this one
+```
+
+A full run is about 900 requests and five minutes. `--field` is the quick refresh — the race
+standings move every week and a career does not — and it merges into what is on disk, keyed
+on the player id, rather than throwing the careers away.
+
+⚠️ `FINALS_SEASON` in `app.js` is written down rather than read off the clock, because it is
+the season the harvest *wrote*. Bump it with the next harvest, or the page asks for a file
+that does not exist.
+
+```sh
+node tools/check-finals.mjs            # against the match harvest, this season
+node tools/check-finals.mjs --from 2022
+```
+
+⚠️⚠️ **Two BWF endpoints that have never met.** The Finals files are built from
+`vue-player-tournaments`, which answers per player with a draw's win and loss *counters*.
+`raw/matches-<year>.json` is built from `tournaments/day-matches`, which answers per day of a
+tournament with the matches themselves. So "she won thirty-nine matches this season" can be
+reached twice without either route borrowing from the other. It is how the bye was found. It
+needs `raw/`, which is gitignored and 146 MB, so it runs where the match harvest is and not in
+CI.
+
 ### Keeping it fresh
 
 ⚠️⚠️ **A scheduled job runs these now** — `.github/workflows/harvest.yml`, daily at 06:20 UTC,
@@ -1715,6 +1844,8 @@ node tools/probe-draws.mjs       # what tournaments/draws returns per format
 node tools/probe-draw.mjs        # which drawId each discipline actually has
 node tools/probe-bracket.mjs     # the fold table, and the geometry, against live draws
 node tools/audit-winners.mjs     # is the winners harvest complete? (--drop to re-fetch)
+node tools/harvest-finals.mjs    # the Finals' eight, and their careers
+node tools/check-finals.mjs      # do those careers agree with the match harvest?
 ```
 
 `discover.mjs` captures the API requests a BWF page makes and scans its JS bundles for

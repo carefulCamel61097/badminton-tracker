@@ -1158,7 +1158,13 @@ function isTeamTournament(tmt) {
  */
 const JUNIOR = /\b(junior|youth|u1[3-9]|u2[01]|under[\s-]*1[3-9])\b/i;
 
-function isJunior(tmt) {
+/* ⚠️ Exported because the Finals page's record table counts *tournaments
+   played*, which is a different question from "what does the grid draw" and
+   cannot be answered with `gridGroup(t) != null`: that also drops every Super
+   100 and feeder event, and a career total that silently left those out would
+   disagree with BWF's own player page for no reason the reader could see. The
+   junior circuit is the one exclusion the record does want. */
+export function isJunior(tmt) {
   if (JUNIOR.test(String((tmt && tmt.name) || ''))) return true;
   return ((tmt && tmt.draws) || []).some(d => JUNIOR.test(String(d.raw || '')));
 }
@@ -5493,4 +5499,218 @@ export function eloAdmits(flags, { juniors = true, team = true } = {}) {
   if (flags.jr && !juniors) return false;
   if (flags.team && !team) return false;
   return true;
+}
+
+/* ============================ the Finals ============================
+
+   The season-ending Finals is the one view whose subjects are known before
+   anybody opens it: eight competitors a discipline, named by the race
+   standings. That is what makes it the only page that can be *preloaded* —
+   `tools/harvest-finals.mjs` walks all sixty-four careers offline, once a day,
+   and writes `data/finals-<season>-<CODE>.json`.
+
+   ⚠️⚠️ **Why not fetch, like every other page.** A career is one
+   `vue-player-tournaments` request per year, because nothing says which years a
+   player competed in, and the app serialises its requests 320ms apart out of
+   respect for an API that rate-limits bursts. Men's doubles is sixteen careers
+   of up to twenty seasons: **about 240 requests, or 77 seconds**, before the
+   page is whole. Measured against the same walk `app.js` runs for one player.
+
+   ⚠️ **What the file holds is `parseSeason`'s own output**, minus the fields
+   that are functions of the others and the ones no view reads. Reviving it here
+   gives back the identical shape the Seasons page holds, so `gridGroup`,
+   `seasonResults` and `positionInfo` behave the same on both pages instead of
+   on two subtly different ideas of what a tournament is.
+   ==================================================================== */
+
+/** The field. BWF has never drawn more than eight per discipline. */
+export const FINALS_FIELD = 8;
+
+/* The same prefix `harvest-finals.mjs` strips. A url that does not start with
+   it was stored whole, which is what BWF's per-event subdomains do. */
+const FINALS_URL_PREFIX = 'https://bwfbadminton.com/';
+
+/**
+ * One harvested tournament, back in `parseSeason`'s shape.
+ *
+ * ⚠️ `level`, `team` and `short` are **recomputed, not stored**. They are
+ * functions of `cat` and `name`, and a file that carried them would be a second
+ * copy of `levelLabel` frozen at harvest time — which is exactly how the strip
+ * came to print "level 74" while the grid said Continental Games.
+ */
+export function reviveFinalsTmt(p) {
+  const cat = p.c;
+  const url = String(p.u || '');
+  return {
+    tournamentId: p.i,
+    name: p.n || '',
+    short: shortTmtName(p.n),
+    code: '',
+    slug: '',
+    cat,
+    level: levelLabel(cat),
+    team: isTeamEvent(cat),
+    start: p.s || '',
+    end: p.e || p.s || '',
+    location: '',
+    url: !url ? '' : /^https?:/i.test(url) ? url : FINALS_URL_PREFIX + url,
+    draws: (p.d || []).map(d => ({
+      event: null,
+      name: d.n,
+      raw: d.r || d.n,
+      position: d.p,
+      win: d.w,
+      lose: d.l,
+      games: null,
+      points: null,
+    })),
+  };
+}
+
+/** One harvested career as the app's seasons: newest first, as stored. */
+export function reviveFinalsCareer(seasons) {
+  return (seasons || []).map(s => ({
+    year: s.y,
+    tournaments: (s.t || []).map(reviveFinalsTmt),
+  }));
+}
+
+/**
+ * A whole harvested file, revived in place of its packed careers.
+ *
+ * Every player gains `seasons` in the app's shape and keeps the short keys the
+ * file stores for the identity fields, which the renderer reads directly.
+ */
+export function reviveFinals(file) {
+  if (!file) return null;
+  return {
+    ...file,
+    competitors: (file.competitors || []).map(c => ({
+      ...c,
+      players: (c.players || []).map(p => ({
+        ...p,
+        seasons: reviveFinalsCareer(p.seasons),
+      })),
+    })),
+  };
+}
+
+/**
+ * Two careers reduced to the tournaments they played **as a pair**, as seasons.
+ *
+ * The same agreement test `pairDraws` documents: BWF ships no partner at all,
+ * so two players who finished in the same place at the same tournament in the
+ * same draw were almost certainly in the same pair. Exact for the titles and
+ * the lost finals — no two pairs can both be champion — and an approximation
+ * below that.
+ *
+ * ⚠️ Built from the **first** career's tournaments, so a strip drawn from it
+ * carries that player's dates and names. Which of the two is first is the order
+ * BWF listed the pair in; it changes nothing but whose copy of a shared row is
+ * drawn.
+ */
+export function pairSeasons(aSeasons, bSeasons, kind) {
+  const flat = ss => (ss || []).flatMap(s => s.tournaments || []);
+  const keep = pairDraws(careerDraws(flat(aSeasons), kind),
+    careerDraws(flat(bSeasons), kind));
+  return (aSeasons || []).map(s => ({
+    year: s.year,
+    tournaments: (s.tournaments || []).filter(t => keep.has(String(t.tournamentId))),
+  })).filter(s => s.tournaments.length);
+}
+
+/**
+ * How a competitor has done: tournaments, placings, and matches won and lost.
+ *
+ * ⚠️⚠️ **There is no fourth place in badminton**, and the reader asked for one.
+ * Both losing semi-finalists take a bronze, and BWF records both of them as
+ * `"3rd"` — so a semi-final is two competitors deep and a "4th" column would be
+ * empty every week. The one exception is a Games with a bronze play-off, where
+ * the loser of it is BWF's `"3/4"` **round** and still that player's `"3rd"`
+ * *placing*. So the table counts to the semi-final and says so.
+ *
+ * ⚠️ **Team ties and junior events are out; everything else is in.** A tie
+ * carries no individual placing at all — `"N/A"` — and counting it as a
+ * tournament played with no result would move the denominator and nothing else.
+ * Juniors are a different circuit. But the feeder events *are* counted: this is
+ * "tournaments played", not "what the grid draws", and a career total that
+ * quietly dropped every Super 100 would disagree with BWF's own page for no
+ * reason a reader could see.
+ *
+ * ⚠️ **An entered-but-unplayed event is not a tournament played.** BWF names the
+ * round a player is seeded into the moment a draw is published, so next week's
+ * event arrives with a full placing and an 0-0 record; `positionInfo` already
+ * recognises it, and it is reported separately as `entered`.
+ *
+ * ⚠️ The match record is BWF's own per-draw `match_win` / `match_lose`, summed.
+ * Not derived from the placing: a player who went out in the quarter-finals of a
+ * draw with a bye won a different number of matches from one who did not, and
+ * the placing cannot say which.
+ *
+ * @param {Array} tournaments  a flat career, in `parseSeason`'s shape
+ * @param {string} kind  'MS' | 'WS' | 'MD' | 'WD' | 'XD'
+ * @param {string} [opts.today]  `YYYY-MM-DD`, for what a live round name means
+ */
+export function finalsRecord(tournaments, kind, opts = {}) {
+  const r = {
+    played: 0, entered: 0, titles: 0, finals: 0, semis: 0, quarters: 0,
+    wins: 0, losses: 0, matches: 0, rate: null, first: null, last: null,
+  };
+  for (const t of tournaments || []) {
+    if (!t || t.team || isJunior(t)) continue;
+    const d = (t.draws || []).find(x => x.name === kind);
+    if (!d) continue;
+    const info = positionInfo(d.position, d, tournamentPhase(t, opts.today));
+    if (info.tier === 'soon') { r.entered++; continue; }
+    r.played++;
+    r.wins += Number(d.win) || 0;
+    r.losses += Number(d.lose) || 0;
+    if (info.tier === 'w') r.titles++;
+    else if (info.tier === 'f') r.finals++;
+    else if (info.tier === 'sf') r.semis++;
+    else if (info.tier === 'qf') r.quarters++;
+    const y = Number(String(t.start || '').slice(0, 4)) || null;
+    if (y) {
+      if (r.first == null || y < r.first) r.first = y;
+      if (r.last == null || y > r.last) r.last = y;
+    }
+  }
+  r.matches = r.wins + r.losses;
+  // Null rather than 0 where nothing has been played: "no matches" and "lost
+  // every match" are different statements and must not print the same.
+  r.rate = r.matches ? r.wins / r.matches : null;
+  return r;
+}
+
+/**
+ * Which seasons the Finals page draws, newest first.
+ *
+ * ⚠️ Three choices rather than one, and the default is the narrowest. Eight
+ * competitors with twenty seasons each is a hundred and sixty strips, which is
+ * not a page; the season being concluded is what the Finals is *about*, and the
+ * rest is there for whoever wants it.
+ */
+/* ⚠️ The labels are one word or a word and a number, because `.seg` is
+   `text-transform: capitalize` site-wide and anything longer comes out as
+   Title Case: "Whole career" drew as "Whole Career". */
+export const FINALS_SCOPES = [
+  { key: 'season', label: 'This season', chip: null, years: 1 },
+  { key: 'last3', label: 'The last three seasons', chip: 'Last 3', years: 3 },
+  { key: 'all', label: 'The whole career', chip: 'Career', years: 0 },
+];
+
+export const FINALS_SCOPE_DEFAULT = 'season';
+
+export function finalsScope(key) {
+  return FINALS_SCOPES.find(s => s.key === key) || FINALS_SCOPES[0];
+}
+
+/** `seasons` filtered to the chosen scope, newest first. */
+export function finalsSeasons(seasons, scope, season) {
+  const n = finalsScope(scope).years;
+  const rows = (seasons || []).slice()
+    .sort((a, b) => Number(b.year) - Number(a.year));
+  if (!n) return rows;
+  const floor = Number(season) - n + 1;
+  return rows.filter(s => Number(s.year) >= floor && Number(s.year) <= Number(season));
 }

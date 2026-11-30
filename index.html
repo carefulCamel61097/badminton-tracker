@@ -63,6 +63,14 @@
     <span class="name">Tournament</span>
     <span class="sub">what's on, day by day</span>
   </button>
+  <!-- ⚠️ Second, beside Tournament, because it is the other page about *now* —
+       and deliberately not last despite being the temporary one. It is the only
+       page whose subjects are known before it opens, which is why it is also
+       the only one that is preloaded. -->
+  <button type="button" class="tab" data-page="finals">
+    <span class="name">Finals</span>
+    <span class="sub">the eight who qualified</span>
+  </button>
   <button type="button" class="tab on" data-page="seasons" aria-current="page">
     <span class="name">Seasons</span>
     <span class="sub">every tournament, year by year</span>
@@ -831,6 +839,57 @@
       <kbd>B</kbd> board · <kbd>S</kbd> score · <kbd>M</kbd><kbd>W</kbd><kbd>X</kbd> discipline, twice for
       the doubles · <kbd>E</kbd> eras · <kbd>↑</kbd><kbd>↓</kbd> the bar ·
       <kbd>Esc</kbd> unpick</span>
+  </p>
+</section>
+
+<!-- ============================ the Finals ============================
+
+     Eight competitors a discipline, and the whole page is preloaded: the field
+     comes from the HSBC Race to Finals and the careers under it were walked
+     offline by `tools/harvest-finals.mjs`. Nothing here asks BWF for anything,
+     which is the only reason sixty-four careers can be on one page at all.
+
+     ⚠️ **The race is not the field** until BWF publishes the draw. The top eight
+     of the standings qualify, but withdrawals move the line and the groups are
+     not out — so the page says "provisional" until the tournament's own draw
+     endpoint answers, and `provisional` in the file is what it reads. -->
+<section id="finalsPage" class="page" hidden>
+  <header class="pagehead">
+    <h2 id="finTitle">Finals</h2>
+    <span id="finWhen" class="tmtwhen"></span>
+    <span id="finState" class="badge"></span>
+
+    <!-- Which of the five. A chip row rather than the `kindwrap` the Winners
+         page uses, because here it is the *subject* of the page and not a
+         filter on one. -->
+    <span id="finKind" class="kindwrap" role="group" aria-label="discipline"></span>
+
+    <!-- What to show of them. Two readings now and room for a third: the
+         head-to-heads go in beside these once BWF has drawn the groups and
+         there is a matchup to be about. -->
+    <span id="finMode" class="kindwrap" role="group" aria-label="view"></span>
+
+    <!-- How far back. Eight competitors with twenty seasons each is a hundred
+         and sixty strips, so the default is the season being concluded. -->
+    <span id="finScope" class="kindwrap" role="group" aria-label="seasons shown"></span>
+
+    <!-- Doubles only: a pair is not the same competitor as either half of it.
+         See `pairSeasons` for why agreement is the only partner evidence there
+         is. -->
+    <span id="finWho" class="kindwrap" role="group" aria-label="pair or players" hidden></span>
+  </header>
+
+  <p id="finNote" class="note"></p>
+
+  <div id="finBody"></div>
+
+  <p class="note" id="finFoot">
+    The field is the HSBC Race to Finals, harvested with the careers under it;
+    nothing on this page is fetched while you read it.
+    <span class="keys"><kbd>←</kbd><kbd>→</kbd> page ·
+      <kbd>M</kbd><kbd>W</kbd><kbd>X</kbd> discipline, twice for the doubles ·
+      <kbd>E</kbd> every tournament · <kbd>R</kbd> the record ·
+      <kbd>↑</kbd><kbd>↓</kbd> how far back</span>
   </p>
 </section>
 

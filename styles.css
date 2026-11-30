@@ -2052,3 +2052,94 @@ body[data-page="winners"] .legends { display: none !important; }
   color: #fff;
 }
 .ybtile .pairface .noface.hasflag { background-size: 118% auto; }
+
+/* ============================ the Finals ============================
+
+   One card per competitor, stacked, each carrying the identity block the
+   compare page uses and the strip the Seasons page draws. Nothing new is
+   invented here that either of those already solved: the squares are `.sq`, the
+   rows are `.srow`, and the only additions are the rank badge, the record line
+   and the table.
+   ==================================================================== */
+
+.fincard {
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-card);
+  padding: 9px 12px 11px;
+  margin-bottom: 10px;
+}
+
+.finhead { display: flex; align-items: center; gap: 11px; }
+.finhead .who { font-size: 18px; }
+.finhead .meta { font-size: 12px; }
+
+/* Where they qualified. A number in a box rather than "#4": the column of them
+   down the page is the ranking, and the hash would be eight times redundant. */
+.finrank {
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font: 700 12px var(--mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.finfaces { display: flex; gap: 4px; flex: none; }
+.finwho { position: relative; display: block; flex: none; }
+.finwho .avatar { width: 40px; height: 40px; }
+.finwho .avatar.init {
+  display: flex; align-items: center; justify-content: center;
+  font: 700 12px/1 var(--mono); color: var(--text-muted);
+}
+/* The flag on the corner of the face, as the pyramid's tiles do it. */
+.finwho .flag {
+  position: absolute; right: -2px; bottom: -2px;
+  width: 15px; height: 15px;
+  border: 1px solid var(--surface);
+}
+
+/* The numbers, on one line, under the name. Both halves of the share are in it
+   — see `finRecordLine`. */
+.finrec {
+  margin: 7px 0 2px;
+  font: 500 12px var(--mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.finsub { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+.finnote { margin: 2px 0 4px; font-size: 11.5px; color: var(--text-muted); max-width: 72ch; }
+.finstrips { margin-top: 2px; }
+.finstrips .srow:last-child { border-bottom: 0; }
+
+.fintab {
+  margin: 14px 0 4px; border-collapse: collapse;
+  font-size: 12.5px; width: 100%; max-width: 960px;
+}
+.fintab th {
+  text-align: left; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--text-muted);
+  border-bottom: 1px solid var(--border); padding: 0 7px 5px;
+}
+.fintab td { padding: 4px 7px; border-bottom: 1px solid var(--border-soft); }
+.fintab td.fwho { font-weight: 600; }
+.fintab th.num, .fintab td.num {
+  text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.fintab td.strong { font-weight: 700; color: var(--text); }
+.fintab tbody tr:hover { background: rgba(255, 255, 255, .035); }
+
+/* The three placings take the same ramp colours they do everywhere else, so a
+   column of titles reads as titles without the header being looked at. */
+.fintab tbody td.num:nth-of-type(4) { color: var(--res-w); }
+.fintab tbody td.num:nth-of-type(5) { color: var(--res-f); }
+.fintab tbody td.num:nth-of-type(6) { color: var(--res-sf); }
+.fintab tbody td.num:nth-of-type(7) { color: var(--res-qf); }
+
+/* ⚠️ A measure, like every other long line of prose on the site. Without it
+   this one ran the full width of a 1680px window and read as a banner. */
+#finNote { max-width: 104ch; }
