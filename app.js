@@ -3716,6 +3716,16 @@ function finRecordOf(seasons) {
 
 const finPct = r => (r.rate == null ? '—' : `${(r.rate * 100).toFixed(1)}%`);
 
+/* The same thing over the other denominator.
+
+   ⚠️ **Not `finPct`.** The rate on a record is the discipline alone, because
+   that is the denominator the tournament columns describe; this one counts the
+   team ties in. They differ — AN Se Young’s 2026 is 98.4% in the women’s
+   singles and 98.6% once the ties are in — and a line carrying both has to say
+   which is which, which is what the words between them are for. */
+const finTotalPct = r =>
+  (r.totalRate == null ? '—' : `${(r.totalRate * 100).toFixed(1)}%`);
+
 /** The mark on a competitor who is in by invitation rather than by the race. */
 const FIN_SEAT_MARK = '†';
 
@@ -3787,7 +3797,9 @@ function finFieldNote(file) {
  *
  * ⚠️ The rate is in the tooltip and not in the column, because the column beside
  * it already holds a percentage and two of them side by side read as a
- * disagreement rather than as two different denominators.
+ * disagreement rather than as two different denominators. The Seasons card
+ * does print it, because there the two figures have words between them that say
+ * which denominator each one is over - see `finRecordLine`.
  */
 function finWhyTotal(r) {
   if (!r.ties) {
@@ -3861,7 +3873,14 @@ function finRecordLine(r) {
     `${r.wins}–${r.losses} matches (${finPct(r)})`,
   ];
   if (r.ties) bits.push(`${r.teamWins}–${r.teamLosses} in team ties`);
-  if (r.ties) bits.push(`${r.totalWins}–${r.totalLosses} in all`);
+  /* ⚠️ **With a rate, because the reader asked and the line is incomplete
+     without it.** *“when I look at seasons, I see that we have added the wins and
+     losses when we count all matches, including team matches. But there we
+     didn’t put a win percentage behind it.”* Every other pair of numbers on
+     this line carries one, so the total reading bare was the odd one out. */
+  if (r.ties) {
+    bits.push(`${r.totalWins}–${r.totalLosses} in all (${finTotalPct(r)})`);
+  }
   if (r.entered) bits.push(`${r.entered} to come`);
   return `<p class="finrec" title="${esc(finWhyRecord(r))}">`
     + `${esc(bits.join(' · '))}</p>`;
@@ -3875,15 +3894,22 @@ function finRecordLine(r) {
  * a reader who checks will check this number first.
  */
 function finWhyRecord(r) {
+  /* ⚠️ The other denominator, named as such. This tooltip hangs on the win
+     rate as well as on the record line, so a reader who wants to know what the
+     Total column comes to as a rate finds it on the rate itself. */
+  const all = !r.ties ? '' : ` ${r.totalWins} of ${r.totalMatches}`
+    + ` (${finTotalPct(r)}) with the ${r.ties} team`
+    + ` tie${r.ties === 1 ? '' : 's'} counted in.`;
   if (!r.unplayed) {
     return `${r.wins} of ${r.matches} matches won.`
-      + ' Counted from the games, which is the same as BWF\u2019s own total here.';
+      + ' Counted from the games, which is the same as BWF\u2019s own total'
+      + ' here.' + all;
   }
   return `${r.wins} of ${r.matches} matches won.`
     + ` BWF\u2019s own counters say ${r.countedWins}${'–'}${r.countedLosses},`
     + ` which includes ${r.unplayed} round${r.unplayed === 1 ? '' : 's'} nobody`
     + ' played: a bye, or a walkover. Neither produces a game, so neither is'
-    + ' counted here.';
+    + ' counted here.' + all;
 }
 
 /**
@@ -6607,6 +6633,10 @@ window.BST = {
       faces: card.querySelectorAll('.finwho').length,
       flags: card.querySelectorAll('.finwho .flag').length,
       records: [...card.querySelectorAll('.finrec')].map(p => p.textContent),
+      /* The record line's tooltip, which is where the arithmetic behind the
+         rates lives — both of them. */
+      recordWhy: [...card.querySelectorAll('.finrec')]
+        .map(p => p.getAttribute('title') || ''),
       note: (card.querySelector('.finnote') || {}).textContent || '',
       years: [...card.querySelectorAll('.srow')].map(r => Number(r.dataset.year)),
       squares: card.querySelectorAll('.sq').length,

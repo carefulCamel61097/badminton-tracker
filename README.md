@@ -179,8 +179,14 @@ a control a reader cannot see is not a control. The column in force travels in t
 ⚠️ **Team** is the matches in team ties, which carry no placing of their own, and **Total** is
 those and the discipline added up. The reader asked for both and was right to: AN Se Young’s
 2026 is 60–1 in the women’s singles and 11–0 in ties, and the figure people repeat is
-**71–1**. The rate stays on the discipline alone, so its denominator is the one the tournament
-columns beside it describe.
+**71–1**.
+
+The **Win rate** column stays on the discipline alone, so its denominator is the one the
+tournament columns beside it describe — the total’s own rate is in the Total cell’s tooltip
+and on the win rate’s, where it cannot be mistaken for the column’s. In **Seasons** the record
+line has room to name both, and does: *60–1 matches (98.4%) · 11–0 in team ties · 71–1 in
+all (98.6%)*. The reader asked for that second figure and was right to — every other pair of
+numbers on the line carried a rate and the total was the one reading bare.
 
 A third chip row says **how far back** — this season, the last three, or the whole career.
 This season by default: eight competitors with twenty seasons each is a hundred and sixty

@@ -5672,6 +5672,39 @@ check('the other seven cards are not all asterisked',
   finStarCards.filter(c => c.stars > 0).length < finStarCards.length,
   finStarCards.map(c => `${c.who}:${c.stars}`).join(' | '));
 
+/* ---- the total's own percentage ----
+
+   ⚠️ The reader again: *"when I look at seasons, I see that we have added the
+   wins and losses when we count all matches, including team matches. But there
+   we didn't put a win percentage behind it. Let's add that."* Every other pair
+   of numbers on that line carried a rate, so the total reading bare was the odd
+   one out. It is deliberately **not** the rate a few words to its left: that
+   one is the discipline alone, and this one has a bigger denominator.
+   ==================================================================== */
+
+const finPctRecs = await b.ev('window.BST.finals.records()');
+const finWithTies = finStarCards
+  .map((c, i) => ({ card: c, rec: finPctRecs[i] }))
+  .filter(x => x.rec && x.rec.ties > 0);
+check('somebody on this board played a team tie',
+  finWithTies.length > 0,
+  finPctRecs.map(r => `${r.who}:${r.ties}`).join(' '));
+check('the total on the card carries its own percentage',
+  finWithTies.every(x => x.card.records[0].includes(
+    `${x.rec.totalWins}${'–'}${x.rec.totalLosses} in all`
+    + ` (${(x.rec.totalRate * 100).toFixed(1)}%)`)),
+  finWithTies.map(x => x.card.records[0]).join(' | '));
+/* ⚠️ The point of the two rates is that they are over different denominators.
+   If the total were ever counted over the discipline's matches the line would
+   be saying the same thing twice. */
+check('over the bigger denominator, which is what makes it a second rate',
+  finWithTies.every(x => x.rec.totalMatches > x.rec.matches),
+  finWithTies.map(x => `${x.rec.matches}/${x.rec.totalMatches}`).join(' '));
+check('and the tooltip says which denominator that is',
+  finWithTies.every(x =>
+    /with the \d+ team ties? counted in/.test(x.card.recordWhy[0])),
+  finWithTies.map(x => x.card.recordWhy[0]).join(' | '));
+
 /* Back to where the next block expects to find the page: men's singles, the
    record table. */
 await b.ev(`window.BST.finals.chip('Mode', 'record')`);

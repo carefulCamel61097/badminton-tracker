@@ -1204,8 +1204,20 @@ to see.
 *“I think it’s also interesting to add a column with the total wins and losses. So including
 team.”* **Total** is the discipline and the team ties added up — 71–1 for AN Se Young’s 2026 —
 with the split still beside it, because a denominator a reader cannot take apart is one they
-cannot check. The rate stays on the discipline alone: two percentages side by side read as a
-disagreement rather than as two denominators.
+cannot check.
+
+**And then a rate behind it, on the card.** *“when I look at seasons, I see that we have added
+the wins and losses when we count all matches, including team matches. But there we didn’t put
+a win percentage behind it.”* Right: the Seasons record line reads *60–1 matches (98.4%)* and
+then *71–1 in all* with nothing after it, which is the only pair of numbers on that line
+without a rate. `finTotalPct` — deliberately **not** `finPct`, which is the discipline’s — puts
+98.6% there, and `finWhyRecord` now carries the arithmetic for both.
+
+⚠️ **The table column still has no percentage in it**, and that is not an oversight. A grid of
+numbers with *Win rate* in one column and a second percentage two columns along reads as a
+disagreement rather than as two denominators; the card has words between the two figures and
+can say which is which. The total’s rate is in the Total cell’s tooltip and in the win rate’s,
+so a reader on the table who wants it has it on hover.
 
 *“The up and down arrows for sorting based on the different columns are very small. They’re
 almost invisible.”* Two things were wrong and both moved. ▴ and ▾ are the *small* triangles
